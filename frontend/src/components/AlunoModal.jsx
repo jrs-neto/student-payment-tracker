@@ -1,8 +1,10 @@
+
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
 
 export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar, apiClient = api }) {
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [guardianName, setGuardianName] = useState('');
   const [guardianEmail, setGuardianEmail] = useState('');
   const [loading, setLoading] = useState(false);
@@ -13,10 +15,12 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
   useEffect(() => {
     if (alunoParaEditar) {
       setName(alunoParaEditar.name || '');
+      setEmail(alunoParaEditar.email || '');
       setGuardianName(alunoParaEditar.guardian_name || '');
       setGuardianEmail(alunoParaEditar.guardian_email || '');
     } else {
       setName('');
+      setEmail('');
       setGuardianName('');
       setGuardianEmail('');
     }
@@ -33,6 +37,7 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
     try {
       const payload = {
         name,
+        email: email.trim() ? email : null,
         guardian_name: guardianName.trim() ? guardianName : null,
         guardian_email: guardianEmail.trim() ? guardianEmail : null,
       };
@@ -86,6 +91,18 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
               onChange={(e) => setName(e.target.value)}
               className="w-full bg-[var(--bg-main)] text-[var(--text-main)] border border-[var(--border-color)] rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-[#8B5CF6] placeholder-gray-400 dark:placeholder-gray-500 text-sm transition-colors"
               placeholder="Ex: João da Silva"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">E-mail do Aluno</label>
+            <input
+              type="email"
+              maxLength={150}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full bg-[var(--bg-main)] text-[var(--text-main)] border border-[var(--border-color)] rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-[#8B5CF6] placeholder-gray-400 dark:placeholder-gray-500 text-sm transition-colors"
+              placeholder="Ex: joao@email.com (Opcional)"
             />
           </div>
 

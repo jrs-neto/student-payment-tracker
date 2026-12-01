@@ -1,25 +1,27 @@
 import pool from "../config/database.js";
 
 export const studentModel = {
-  async create({ name, guardian_name, guardian_email }, userId) {
+  async create({ name, guardian_name, guardian_email, email }, userId) {
     const query = `
       INSERT INTO students (
         name,
         guardian_name,
         guardian_email,
+        email,
         user_id
       )
-      VALUES ($1, $2, $3, $4)
+      VALUES ($1, $2, $3, $4, $5)
       RETURNING
         id,
         name,
         guardian_name,
         guardian_email,
+        email,
         is_active,
         created_at;
     `;
 
-    const values = [name, guardian_name, guardian_email, userId];
+    const values = [name, guardian_name, guardian_email, email, userId];
 
     const result = await pool.query(query, values);
 
@@ -33,6 +35,7 @@ export const studentModel = {
         name,
         guardian_name,
         guardian_email,
+        email,
         is_active,
         created_at
       FROM students
@@ -61,6 +64,7 @@ export const studentModel = {
         name,
         guardian_name,
         guardian_email,
+        email,
         is_active,
         created_at
       FROM students
@@ -73,25 +77,27 @@ export const studentModel = {
     return result.rows[0] || null;
   },
 
-  async update(id, { name, guardian_name, guardian_email }, userId) {
+  async update(id, { name, guardian_name, guardian_email, email }, userId) {
     const query = `
       UPDATE students
       SET
         name = $1,
         guardian_name = $2,
-        guardian_email = $3
-      WHERE id = $4
-        AND user_id = $5
+        guardian_email = $3,
+        email = $4
+      WHERE id = $5
+        AND user_id = $6
       RETURNING
         id,
         name,
         guardian_name,
         guardian_email,
+        email,
         is_active,
         created_at;
     `;
 
-    const values = [name, guardian_name, guardian_email, id, userId];
+    const values = [name, guardian_name, guardian_email, email, id, userId];
 
     const result = await pool.query(query, values);
 
@@ -109,6 +115,7 @@ export const studentModel = {
         name,
         guardian_name,
         guardian_email,
+        email,
         is_active,
         created_at;
     `;

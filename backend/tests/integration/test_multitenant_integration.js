@@ -5,11 +5,6 @@ import { executePaymentTool } from "../../src/ai/tools/paymentTools.js";
 
 const BASE_URL = "http://127.0.0.1:3000";
 
-// Identificadores esperados da branch Neon staging-auth
-const EXPECTED_NEON_DB = "neondb";
-const EXPECTED_NEON_ENDPOINT = "ep-little-frog-b6nom808";
-const EXPECTED_NEON_BRANCH_ID = "br-wandering-tree-b6wjprx2";
-
 // Cores e formatação para o console
 const colors = {
   reset: "\x1b[0m",
@@ -23,6 +18,10 @@ const colors = {
 
 let passedCount = 0;
 let failedCount = 0;
+let skippedCount = 0;
+
+const skipGeminiIntegration = process.env.SKIP_GEMINI_INTEGRATION === "true";
+
 const failures = [];
 
 // Rastreamento estrito de entidades criadas pela suíte para limpeza segura
@@ -139,11 +138,13 @@ async function request(path, options = {}) {
 
 /**
  * Proteção do ambiente de banco de dados.
- * Confirma que o pool está estritamente conectado à branch Neon staging-auth.
+ * Permite exclusivamente o banco PostgreSQL local de testes.
  * Nunca exibe credenciais, senhas ou a string de conexão nos logs.
  */
 async function verifyDatabaseEnvironment() {
-  console.log(`${colors.yellow}Verificando identificação do banco de dados e branch Neon...${colors.reset}`);
+  const expectedDatabase = "student_payment_tracker_test";
+
+  console.log(`${colors.yellow}Verificando identificação do banco de dados local de testes...${colors.reset}`);
 
   const query = `
     SELECT
@@ -155,26 +156,24 @@ async function verifyDatabaseEnvironment() {
   const { rows } = await pool.query(query);
   const current = rows[0] || {};
 
-  const dbMatches = current.db_name === EXPECTED_NEON_DB;
-  const endpointMatches = current.endpoint_id === EXPECTED_NEON_ENDPOINT;
-  const branchMatches = current.branch_id === EXPECTED_NEON_BRANCH_ID;
+  const databaseMatches = current.db_name === expectedDatabase;
+  const isLocalDatabase = current.endpoint_id === null && current.branch_id === null;
 
-  if (!dbMatches || !endpointMatches || !branchMatches) {
+  if (!databaseMatches || !isLocalDatabase) {
     console.error(
-      `${colors.red}${colors.bold}[ABORTADO] O banco de dados conectado NÃO corresponde com segurança à branch 'staging-auth'.${colors.reset}`,
+      `${colors.red}${colors.bold}[ABORTADO] O banco conectado não corresponde ao ambiente local autorizado.${colors.reset}`,
     );
     console.error(
-      `${colors.red}Esperado: db='${EXPECTED_NEON_DB}', endpoint='${EXPECTED_NEON_ENDPOINT}', branch_id='${EXPECTED_NEON_BRANCH_ID}'${colors.reset}`,
+      `${colors.red}Banco permitido: '${expectedDatabase}', endpoint_id: NULL, branch_id: NULL.${colors.reset}`,
     );
     console.error(
-      `${colors.red}Obtido: db='${current.db_name}', endpoint='${current.endpoint_id}', branch_id='${current.branch_id}'${colors.reset}`,
+      `${colors.red}Banco obtido: '${current.db_name}', endpoint_id: '${current.endpoint_id}', branch_id: '${current.branch_id}'.${colors.reset}`,
     );
+
     throw new Error("Ambiente inválido para execução da suíte de testes. Abortando imediatamente.");
   }
 
-  console.log(
-    `  ${colors.green}Ambiente confirmado com sucesso:${colors.reset} Neon Staging (${EXPECTED_NEON_BRANCH_ID}).`,
-  );
+  console.log(`  ${colors.green}Ambiente confirmado: PostgreSQL local (${expectedDatabase}).${colors.reset}`);
 }
 
 /**
@@ -195,7 +194,7 @@ async function capturePreexistingSnapshot() {
   `);
 
   const studentsRes = await pool.query(
-    "SELECT id, name, guardian_name, guardian_email, is_active, user_id, created_at FROM students ORDER BY id ASC",
+    "SELECT id, name, guardian_name, guardian_email, email, is_active, user_id, created_at FROM students ORDER BY id ASC",
   );
   const monthsRes = await pool.query(
     "SELECT id, year, month, user_id, created_at FROM reference_months ORDER BY id ASC",
@@ -217,151 +216,205 @@ async function capturePreexistingSnapshot() {
  * Respeita a ordem estrita de FKs: records -> months -> students -> users.
  * Protege explicitamente os IDs preexistentes (1, 3, 4) e confirma contagens.
  */
+
 async function runSafeCleanup() {
   console.log(
     `\n${colors.yellow}Realizando limpeza segura dos dados temporários criados exclusivamente pela suíte...${colors.reset}`,
   );
 
-  // 1. Mensalidades temporárias (se alguma foi criada)
-  if (createdMonthlyRecordIds.length > 0) {
-    try {
-      const res = await pool.query(
-        "DELETE FROM monthly_records WHERE id = ANY($1::int[]) AND user_id NOT IN (1, 3, 4)",
-        [createdMonthlyRecordIds],
-      );
-      console.log(
-        `  - Mensalidades temporárias removidas: ${res.rowCount} de ${createdMonthlyRecordIds.length} esperada(s).`,
-      );
-      if (res.rowCount !== createdMonthlyRecordIds.length) {
-        failures.push(
-          `[CLEANUP_WARN] Divergência na remoção de mensalidades: removidas ${res.rowCount}, esperadas ${createdMonthlyRecordIds.length}`,
-        );
-        failedCount++;
-      }
-    } catch (cleanErr) {
-      console.error("  - Erro ao remover mensalidades temporárias:", cleanErr.message);
-      failures.push(`[CLEANUP_FAIL] Falha ao remover mensalidades temporárias: ${cleanErr.message}`);
-      failedCount++;
-    }
-  }
-
-  // 2. Meses de referência temporários (incluindo o mês de teste 2038/12 do Usuário 4 no TEST 5.2)
-  if (createdReferenceMonthIds.length > 0) {
-    try {
-      const res = await pool.query(
-        `DELETE FROM reference_months
-         WHERE id = ANY($1::int[])
-           AND id NOT IN (1)
-           AND (
-             (user_id = 4 AND year = 2038 AND month = 12)
-             OR user_id NOT IN (1, 3, 4)
-           )`,
-        [createdReferenceMonthIds],
-      );
-      console.log(
-        `  - Meses temporários removidos: ${res.rowCount} de ${createdReferenceMonthIds.length} esperado(s).`,
-      );
-      if (res.rowCount !== createdReferenceMonthIds.length) {
-        failures.push(
-          `[CLEANUP_WARN] Divergência na remoção de meses: removidos ${res.rowCount}, esperados ${createdReferenceMonthIds.length}`,
-        );
-        failedCount++;
-      }
-    } catch (cleanErr) {
-      console.error("  - Erro ao remover meses temporários:", cleanErr.message);
-      failures.push(`[CLEANUP_FAIL] Falha ao remover meses temporários: ${cleanErr.message}`);
-      failedCount++;
-    }
-  }
-
-  // 3. Alunos temporários
-  if (createdStudentIds.length > 0) {
-    try {
-      const res = await pool.query(
-        `DELETE FROM students
-         WHERE id = ANY($1::int[])
-           AND id NOT IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)
-           AND user_id NOT IN (1, 3, 4)`,
-        [createdStudentIds],
-      );
-      console.log(`  - Alunos temporários removidos: ${res.rowCount} de ${createdStudentIds.length} esperado(s).`);
-      if (res.rowCount !== createdStudentIds.length) {
-        failures.push(
-          `[CLEANUP_WARN] Divergência na remoção de alunos: removidos ${res.rowCount}, esperados ${createdStudentIds.length}`,
-        );
-        failedCount++;
-      }
-    } catch (cleanErr) {
-      console.error("  - Erro ao remover alunos temporários:", cleanErr.message);
-      failures.push(`[CLEANUP_FAIL] Falha ao remover alunos temporários: ${cleanErr.message}`);
-      failedCount++;
-    }
-  }
-
-  // 4. Usuários temporários criados pela suíte
+  // Somente usuários criados pela execução atual e com e-mail de auditoria.
   const safeUserIds = createdUserIds.filter((id) => id !== 1 && id !== 3 && id !== 4);
-  if (safeUserIds.length > 0) {
-    try {
+
+  let cleanupFailed = false;
+
+  // 1. Remover mensalidades dos usuários temporários.
+  // Também remove registros vinculados às competências de teste dos usuários 3 e 4.
+  try {
+    const res = await pool.query(
+      `
+        DELETE FROM monthly_records mr
+        USING users u
+        WHERE mr.user_id = u.id
+          AND (
+            (
+              u.id = ANY($1::int[])
+              AND u.id NOT IN (1, 3, 4)
+              AND u.email LIKE 'audit.temp.%'
+              AND u.is_demo = FALSE
+            )
+            OR
+            (
+              u.id IN (3, 4)
+              AND u.email IN ('teste1@example.com', 'teste2@example.com')
+              AND u.is_demo = FALSE
+              AND mr.reference_month_id IN (
+                SELECT rm.id
+                FROM reference_months rm
+                WHERE rm.user_id = u.id
+              )
+            )
+          )
+      `,
+      [safeUserIds],
+    );
+
+    console.log(`  - Mensalidades temporárias removidas: ${res.rowCount}.`);
+  } catch (cleanErr) {
+    cleanupFailed = true;
+    console.error("  - Erro ao remover mensalidades temporárias:", cleanErr.message);
+    failures.push(`[CLEANUP_FAIL] Falha ao remover mensalidades temporárias: ${cleanErr.message}`);
+    failedCount++;
+  }
+
+  // 2. Remover competências dos usuários temporários.
+  // Os usuários 3 e 4 são fixtures exclusivos do banco de integração.
+  // O seed confirma que eles começam sem competências.
+  try {
+    const res = await pool.query(
+      `
+        DELETE FROM reference_months rm
+        USING users u
+        WHERE rm.user_id = u.id
+          AND (
+            (
+              u.id = ANY($1::int[])
+              AND u.id NOT IN (1, 3, 4)
+              AND u.email LIKE 'audit.temp.%'
+              AND u.is_demo = FALSE
+            )
+            OR
+            (
+              u.id IN (3, 4)
+              AND u.email IN ('teste1@example.com', 'teste2@example.com')
+              AND u.is_demo = FALSE
+            )
+          )
+      `,
+      [safeUserIds],
+    );
+
+    console.log(`  - Meses temporários removidos: ${res.rowCount}.`);
+  } catch (cleanErr) {
+    cleanupFailed = true;
+    console.error("  - Erro ao remover meses temporários:", cleanErr.message);
+    failures.push(`[CLEANUP_FAIL] Falha ao remover meses temporários: ${cleanErr.message}`);
+    failedCount++;
+  }
+
+  // 3. Remover alunos criados pela suíte e alunos pertencentes às contas temporárias.
+  try {
+    const res = await pool.query(
+      `
+        DELETE FROM students s
+        USING users u
+        WHERE s.user_id = u.id
+          AND u.id = ANY($1::int[])
+          AND u.id NOT IN (1, 3, 4)
+          AND u.email LIKE 'audit.temp.%'
+          AND u.is_demo = FALSE
+          AND s.id NOT IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)
+      `,
+      [safeUserIds],
+    );
+
+    console.log(`  - Alunos temporários removidos: ${res.rowCount}.`);
+  } catch (cleanErr) {
+    cleanupFailed = true;
+    console.error("  - Erro ao remover alunos temporários:", cleanErr.message);
+    failures.push(`[CLEANUP_FAIL] Falha ao remover alunos temporários: ${cleanErr.message}`);
+    failedCount++;
+  }
+
+  // 4. Remover somente as contas temporárias criadas pela execução atual.
+  try {
+    let removedUsers = 0;
+
+    if (safeUserIds.length > 0) {
       const res = await pool.query(
-        `DELETE FROM users
-         WHERE id = ANY($1::int[])
-           AND id NOT IN (1, 3, 4)
-           AND email LIKE 'audit.temp.%'`,
+        `
+          DELETE FROM users
+          WHERE id = ANY($1::int[])
+            AND id NOT IN (1, 3, 4)
+            AND email LIKE 'audit.temp.%'
+            AND is_demo = FALSE
+        `,
         [safeUserIds],
       );
-      console.log(`  - Usuários temporários removidos: ${res.rowCount} de ${safeUserIds.length} esperado(s).`);
-      if (res.rowCount !== safeUserIds.length) {
-        failures.push(
-          `[CLEANUP_WARN] Divergência na remoção de usuários: removidos ${res.rowCount}, esperados ${safeUserIds.length}`,
-        );
-        failedCount++;
-      }
-    } catch (cleanErr) {
-      console.error("  - Erro ao remover usuários temporários:", cleanErr.message);
-      failures.push(`[CLEANUP_FAIL] Falha ao remover usuários temporários: ${cleanErr.message}`);
+
+      removedUsers = res.rowCount;
+    }
+
+    console.log(`  - Usuários temporários removidos: ${removedUsers} de ${safeUserIds.length} esperados.`);
+
+    if (removedUsers !== safeUserIds.length) {
+      cleanupFailed = true;
+      failures.push(
+        `[CLEANUP_WARN] Divergência na remoção de usuários: removidos ${removedUsers}, esperados ${safeUserIds.length}`,
+      );
       failedCount++;
     }
+  } catch (cleanErr) {
+    cleanupFailed = true;
+    console.error("  - Erro ao remover usuários temporários:", cleanErr.message);
+    failures.push(`[CLEANUP_FAIL] Falha ao remover usuários temporários: ${cleanErr.message}`);
+    failedCount++;
   }
 
-  // 5. Verificação pós-limpeza (confirmação direta de resíduos na base)
+  // 5. Verificação pós-limpeza.
   try {
-    let orphanRecords = 0;
-    if (createdMonthlyRecordIds.length > 0) {
-      const q = await pool.query("SELECT COUNT(*) AS c FROM monthly_records WHERE id = ANY($1::int[])", [
-        createdMonthlyRecordIds,
-      ]);
-      orphanRecords += Number(q.rows[0].c);
-    }
-    if (createdReferenceMonthIds.length > 0) {
-      const q = await pool.query("SELECT COUNT(*) AS c FROM reference_months WHERE id = ANY($1::int[])", [
-        createdReferenceMonthIds,
-      ]);
-      orphanRecords += Number(q.rows[0].c);
-    }
-    if (createdStudentIds.length > 0) {
-      const q = await pool.query("SELECT COUNT(*) AS c FROM students WHERE id = ANY($1::int[])", [createdStudentIds]);
-      orphanRecords += Number(q.rows[0].c);
-    }
-    if (safeUserIds.length > 0) {
-      const q = await pool.query("SELECT COUNT(*) AS c FROM users WHERE id = ANY($1::int[])", [safeUserIds]);
-      orphanRecords += Number(q.rows[0].c);
-    }
+    const residualResult = await pool.query(
+      `
+        SELECT
+          (SELECT COUNT(*)
+             FROM users
+            WHERE id = ANY($1::int[])
+              AND id NOT IN (1, 3, 4)) AS users,
+
+          (SELECT COUNT(*)
+             FROM students s
+             WHERE s.user_id = ANY($1::int[])
+               AND s.user_id NOT IN (1, 3, 4)) AS students,
+
+          (SELECT COUNT(*)
+             FROM reference_months rm
+             WHERE rm.user_id = ANY($1::int[])
+               AND rm.user_id NOT IN (1, 3, 4)) AS temporary_months,
+
+          (SELECT COUNT(*)
+             FROM reference_months
+            WHERE user_id IN (3, 4)) AS fixture_months,
+
+          (SELECT COUNT(*)
+             FROM monthly_records mr
+             WHERE mr.user_id = ANY($1::int[])
+               AND mr.user_id NOT IN (1, 3, 4)) AS temporary_records,
+
+          (SELECT COUNT(*)
+             FROM monthly_records mr
+             WHERE mr.user_id IN (3, 4)) AS fixture_records
+      `,
+      [safeUserIds],
+    );
+
+    const residuals = residualResult.rows[0];
+
+    const orphanRecords = Object.values(residuals).reduce((total, value) => total + Number(value), 0);
 
     assert(
-      orphanRecords === 0,
+      orphanRecords === 0 && !cleanupFailed,
       "TEST 8.2",
-      "Verificação pós-limpeza: todos os registros temporários criados foram completamente removidos da base",
-      orphanRecords === 0 ? "0 registros órfãos" : `${orphanRecords} registros ainda presentes na base!`,
+      "Verificação pós-limpeza: todos os dados temporários foram removidos",
+      orphanRecords === 0 ? "0 registros residuais" : `Resíduos: ${JSON.stringify(residuals)}`,
     );
   } catch (verifyErr) {
     failures.push(`[CLEANUP_VERIFY_FAIL] Falha ao consultar registros residuais: ${verifyErr.message}`);
     failedCount++;
   }
 
-  // 6. Encerramento garantido do pool PostgreSQL
+  // 6. Encerramento garantido do pool PostgreSQL.
   try {
     await pool.end();
-    console.log(`  - Conexão do pool PostgreSQL encerrada com sucesso.`);
+    console.log("  - Conexão do pool PostgreSQL encerrada com sucesso.");
   } catch (poolErr) {
     console.error("  - Erro ao encerrar o pool PostgreSQL:", poolErr.message);
   }
@@ -938,10 +991,16 @@ async function runAuditSuite() {
         );
       } else {
         const studentName = `Audit Test Student A ${timestamp}`;
+
         const resCreate = await request("/api/students", {
           method: "POST",
           headers: { Authorization: `Bearer ${tokenUserA}` },
-          body: { name: studentName, guardian_name: "Responsavel A", guardian_email: "resp.a@test.local" },
+          body: {
+            name: studentName,
+            guardian_name: "Responsavel A",
+            guardian_email: "resp.a@test.local",
+            email: "aluno.a@test.local",
+          },
         });
 
         createdStudentAId = resCreate.data?.id;
@@ -951,9 +1010,33 @@ async function runAuditSuite() {
         } else {
           createdStudentIds.push(createdStudentAId);
 
-          // Confirma diretamente no PostgreSQL que o aluno foi associado ao userAId correto
-          const studentDb = await pool.query("SELECT id, user_id FROM students WHERE id = $1", [createdStudentAId]);
+          // Confirma diretamente no PostgreSQL a associação e o e-mail do aluno
+          const studentDb = await pool.query("SELECT id, user_id, email FROM students WHERE id = $1", [
+            createdStudentAId,
+          ]);
+
           const associatedWithUserA = studentDb.rows.length === 1 && studentDb.rows[0].user_id === userAId;
+
+          const emailSavedCorrectly = studentDb.rows.length === 1 && studentDb.rows[0].email === "aluno.a@test.local";
+
+          // Usuário A atualiza o e-mail do próprio aluno
+          const resUpdate = await request(`/api/students/${createdStudentAId}`, {
+            method: "PUT",
+            headers: { Authorization: `Bearer ${tokenUserA}` },
+            body: {
+              name: studentName,
+              guardian_name: "Responsavel A",
+              guardian_email: "resp.a@test.local",
+              email: "aluno.atualizado@test.local",
+            },
+          });
+
+          const updatedStudentDb = await pool.query("SELECT email FROM students WHERE id = $1", [createdStudentAId]);
+
+          const emailUpdatedCorrectly =
+            resUpdate.status === 200 &&
+            resUpdate.data?.email === "aluno.atualizado@test.local" &&
+            updatedStudentDb.rows[0]?.email === "aluno.atualizado@test.local";
 
           // Usuário B tenta ler o aluno do Usuário A
           const resBRead = await request(`/api/students/${createdStudentAId}`, {
@@ -961,10 +1044,14 @@ async function runAuditSuite() {
           });
 
           assert(
-            resCreate.status === 201 && associatedWithUserA && resBRead.status === 404,
+            resCreate.status === 201 &&
+              associatedWithUserA &&
+              emailSavedCorrectly &&
+              emailUpdatedCorrectly &&
+              resBRead.status === 404,
             "TEST 3.7",
-            "Usuário A cria aluno (user_id validado no banco) e Usuário B recebe HTTP 404 ao tentar acessá-lo por ID",
-            `Create Status: ${resCreate.status}, DB user_id: ${studentDb.rows[0]?.user_id}, Read B Status: ${resBRead.status}`,
+            "Usuário A cria e atualiza aluno com e-mail persistido corretamente, enquanto Usuário B não consegue acessá-lo",
+            `Create Status: ${resCreate.status}, DB user_id: ${studentDb.rows[0]?.user_id}, Email salvo: ${emailSavedCorrectly}, Email atualizado: ${emailUpdatedCorrectly}, Read B Status: ${resBRead.status}`,
           );
         }
       }
@@ -985,29 +1072,74 @@ async function runAuditSuite() {
       );
     }
 
+    // 3.9 Rejeição de e-mail inválido no cadastro de alunos
+    {
+      const res = await request("/api/students", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenUserA}` },
+        body: {
+          name: "Aluno Email Invalido",
+          email: "email-invalido",
+        },
+      });
+
+      assert(
+        res.status === 400 && res.data?.error?.status === 400,
+        "TEST 3.9",
+        "Cadastro de aluno com e-mail inválido deve ser rejeitado com HTTP 400",
+        `Status: ${res.status}`,
+      );
+    }
+
     // ======================================================================
     // SUÍTE 4: ISOLAMENTO DE MESES DE REFERÊNCIA E CÓPIA
     // ======================================================================
     logSection("SUÍTE 4: ISOLAMENTO DE MESES DE REFERÊNCIA E CÓPIA");
 
-    // 4.1 Listagem de meses independente
+    // 4.1 Listagem de meses independente e isolamento entre usuários
     {
       if (!user3Authenticated || !user4Authenticated) {
         assert(false, "TEST 4.1", "Autenticação prévia dos Usuários 3 e 4 falhou. Teste dependente abortado.");
       } else {
-        const res3 = await request("/api/months", { headers: { Authorization: `Bearer ${tokenUser3}` } });
-        const res4 = await request("/api/months", { headers: { Authorization: `Bearer ${tokenUser4}` } });
+        const res3 = await request("/api/months", {
+          headers: { Authorization: `Bearer ${tokenUser3}` },
+        });
+
+        const res4 = await request("/api/months", {
+          headers: { Authorization: `Bearer ${tokenUser4}` },
+        });
+
+        const monthsU3 = Array.isArray(res3.data) ? res3.data : [];
+        const monthsU4 = Array.isArray(res4.data) ? res4.data : [];
+
+        const allMonthIds = [...new Set([...monthsU3.map((month) => month.id), ...monthsU4.map((month) => month.id)])];
+
+        const ownershipResult =
+          allMonthIds.length > 0
+            ? await pool.query("SELECT id, user_id FROM reference_months WHERE id = ANY($1::int[])", [allMonthIds])
+            : { rows: [] };
+
+        const ownerByMonthId = new Map(ownershipResult.rows.map((month) => [month.id, month.user_id]));
+
+        const ownershipU3 = monthsU3.length > 0 && monthsU3.every((month) => ownerByMonthId.get(month.id) === 3);
+
+        const ownershipU4 = monthsU4.length > 0 && monthsU4.every((month) => ownerByMonthId.get(month.id) === 4);
+
+        const noLegacyMonthU3 = !monthsU3.some((month) => month.id === 1);
+        const noLegacyMonthU4 = !monthsU4.some((month) => month.id === 1);
 
         assert(
           res3.status === 200 &&
-            Array.isArray(res3.data) &&
-            res3.data.length === 0 &&
             res4.status === 200 &&
+            Array.isArray(res3.data) &&
             Array.isArray(res4.data) &&
-            res4.data.length === 0,
+            ownershipU3 &&
+            ownershipU4 &&
+            noLegacyMonthU3 &&
+            noLegacyMonthU4,
           "TEST 4.1",
-          "Usuários 3 e 4 possuem listagens de meses vazias e isoladas dos meses legados",
-          `Meses U3: ${res3.data?.length}, Meses U4: ${res4.data?.length}`,
+          "Usuários 3 e 4 visualizam somente competências próprias, sem acesso ao mês legado",
+          `Status U3: ${res3.status}, meses U3: ${monthsU3.length}; Status U4: ${res4.status}, meses U4: ${monthsU4.length}`,
         );
       }
     }
@@ -1331,105 +1463,113 @@ async function runAuditSuite() {
     // ----------------------------------------------------------------------
     // 6.A: TESTES QUE DEPENDEM DE API EXTERNA (GEMINI)
     // ----------------------------------------------------------------------
-    let conversationIdU3 = null;
-    {
-      if (!user3Authenticated || !user4Authenticated) {
-        assert(
-          false,
-          "TEST 6.1 [API EXTERNA GEMINI]",
-          "Autenticação prévia dos Usuários 3 e 4 falhou. Teste dependente abortado.",
-        );
-      } else {
-        // Usuário 3 inicia conversa com o assistente (aciona API externa Gemini)
-        const resMsgU3 = await request("/api/assistant/message", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${tokenUser3}` },
-          body: { message: "Olá assistente" },
-          timeoutMs: 30000,
-        });
-
-        conversationIdU3 = resMsgU3.data?.conversationId;
-
-        if (conversationIdU3) {
-          // Usuário 4 tenta injetar o conversationId pertencente ao Usuário 3
-          const resMsgU4 = await request("/api/assistant/message", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${tokenUser4}` },
-            body: { conversationId: conversationIdU3, message: "Tentativa de espionagem" },
-            timeoutMs: 30000,
-          });
-
-          assert(
-            resMsgU4.status === 404 &&
-              resMsgU4.data?.error?.status === 404 &&
-              resMsgU4.data?.error?.message === "Conversa não encontrada ou expirada. Inicie uma nova conversa.",
-            "TEST 6.1 [API EXTERNA GEMINI]",
-            "Inicia conversa via Gemini para Usuário 3 e bloqueia hijacking pelo Usuário 4 com HTTP 404",
-            `Status: ${resMsgU4.status}`,
-          );
-        } else {
+    if (!skipGeminiIntegration) {
+      let conversationIdU3 = null;
+      {
+        if (!user3Authenticated || !user4Authenticated) {
           assert(
             false,
             "TEST 6.1 [API EXTERNA GEMINI]",
-            "Não foi possível obter conversationId para o Usuário 3",
-            JSON.stringify(resMsgU3.data),
+            "Autenticação prévia dos Usuários 3 e 4 falhou. Teste dependente abortado.",
+          );
+        } else {
+          // Usuário 3 inicia conversa com o assistente (aciona API externa Gemini)
+          const resMsgU3 = await request("/api/assistant/message", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${tokenUser3}` },
+            body: { message: "Olá assistente" },
+            timeoutMs: 30000,
+          });
+
+          conversationIdU3 = resMsgU3.data?.conversationId;
+
+          if (conversationIdU3) {
+            // Usuário 4 tenta injetar o conversationId pertencente ao Usuário 3
+            const resMsgU4 = await request("/api/assistant/message", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${tokenUser4}` },
+              body: { conversationId: conversationIdU3, message: "Tentativa de espionagem" },
+              timeoutMs: 30000,
+            });
+
+            assert(
+              resMsgU4.status === 404 &&
+                resMsgU4.data?.error?.status === 404 &&
+                resMsgU4.data?.error?.message === "Conversa não encontrada ou expirada. Inicie uma nova conversa.",
+              "TEST 6.1 [API EXTERNA GEMINI]",
+              "Inicia conversa via Gemini para Usuário 3 e bloqueia hijacking pelo Usuário 4 com HTTP 404",
+              `Status: ${resMsgU4.status}`,
+            );
+          } else {
+            assert(
+              false,
+              "TEST 6.1 [API EXTERNA GEMINI]",
+              "Não foi possível obter conversationId para o Usuário 3",
+              JSON.stringify(resMsgU3.data),
+            );
+          }
+        }
+      }
+
+      {
+        if (!user3Authenticated) {
+          assert(
+            false,
+            "TEST 6.2 [API EXTERNA GEMINI]",
+            "Autenticação prévia do Usuário 3 falhou. Teste dependente abortado.",
+          );
+        } else {
+          const resU3 = await request("/api/assistant/message", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${tokenUser3}` },
+            body: { message: "Quantos alunos estão cadastrados na minha conta?" },
+            timeoutMs: 30000,
+          });
+          const textU3 = resU3.data?.response || "";
+          const normalizedTextU3 = textU3.replace(/\*/g, "");
+          const mentionsOneStudent = /\b1\s+aluno\b/i.test(normalizedTextU3);
+
+          assert(
+            resU3.status === 200 && mentionsOneStudent,
+            "TEST 6.2 [API EXTERNA GEMINI]",
+            "Gemini processa a pergunta e informa 1 aluno cadastrado para o Usuário 3",
+            `Resposta: "${textU3.slice(0, 80)}..."`,
           );
         }
       }
-    }
 
-    {
-      if (!user3Authenticated) {
-        assert(
-          false,
-          "TEST 6.2 [API EXTERNA GEMINI]",
-          "Autenticação prévia do Usuário 3 falhou. Teste dependente abortado.",
-        );
-      } else {
-        const resU3 = await request("/api/assistant/message", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${tokenUser3}` },
-          body: { message: "Quantos alunos estão cadastrados na minha conta?" },
-          timeoutMs: 30000,
-        });
-        const textU3 = resU3.data?.response || "";
-        const normalizedTextU3 = textU3.replace(/\*/g, "");
-        const mentionsOneStudent = /\b1\s+aluno\b/i.test(normalizedTextU3);
+      {
+        if (!user4Authenticated) {
+          assert(
+            false,
+            "TEST 6.3 [API EXTERNA GEMINI]",
+            "Autenticação prévia do Usuário 4 falhou. Teste dependente abortado.",
+          );
+        } else {
+          const resU4 = await request("/api/assistant/message", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${tokenUser4}` },
+            body: { message: "Quantos alunos estão cadastrados na minha conta?" },
+            timeoutMs: 30000,
+          });
+          const textU4 = resU4.data?.response || "";
+          const normalizedTextU4 = textU4.replace(/\*/g, "");
+          const mentionsZeroStudents = /0 alunos|nenhum aluno/i.test(normalizedTextU4);
 
-        assert(
-          resU3.status === 200 && mentionsOneStudent,
-          "TEST 6.2 [API EXTERNA GEMINI]",
-          "Gemini processa a pergunta e informa 1 aluno cadastrado para o Usuário 3",
-          `Resposta: "${textU3.slice(0, 80)}..."`,
-        );
+          assert(
+            resU4.status === 200 && mentionsZeroStudents,
+            "TEST 6.3 [API EXTERNA GEMINI]",
+            "Gemini processa a pergunta e informa 0 alunos cadastrados para o Usuário 4",
+            `Resposta: "${textU4.slice(0, 80)}..."`,
+          );
+        }
       }
-    }
+    } else {
+      skippedCount += 3;
 
-    {
-      if (!user4Authenticated) {
-        assert(
-          false,
-          "TEST 6.3 [API EXTERNA GEMINI]",
-          "Autenticação prévia do Usuário 4 falhou. Teste dependente abortado.",
-        );
-      } else {
-        const resU4 = await request("/api/assistant/message", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${tokenUser4}` },
-          body: { message: "Quantos alunos estão cadastrados na minha conta?" },
-          timeoutMs: 30000,
-        });
-        const textU4 = resU4.data?.response || "";
-        const normalizedTextU4 = textU4.replace(/\*/g, "");
-        const mentionsZeroStudents = /0 alunos|nenhum aluno/i.test(normalizedTextU4);
-
-        assert(
-          resU4.status === 200 && mentionsZeroStudents,
-          "TEST 6.3 [API EXTERNA GEMINI]",
-          "Gemini processa a pergunta e informa 0 alunos cadastrados para o Usuário 4",
-          `Resposta: "${textU4.slice(0, 80)}..."`,
-        );
-      }
+      console.log(
+        `  ${colors.yellow}[SKIP]${colors.reset} TESTES 6.1, 6.2 e 6.3: chamadas externas ao Gemini desativadas por SKIP_GEMINI_INTEGRATION.`,
+      );
     }
 
     // ----------------------------------------------------------------------
@@ -1642,9 +1782,11 @@ async function runAuditSuite() {
   // RESUMO FINAL DA EXECUÇÃO
   // ======================================================================
   logSection("RESUMO FINAL DA EXECUÇÃO");
-  console.log(`  Total de testes executados: ${passedCount + failedCount}`);
+
+  console.log(`  Total de testes considerados: ${passedCount + failedCount + skippedCount}`);
   console.log(`  ${colors.green}Testes aprovados:${colors.reset} ${passedCount}`);
   console.log(`  ${colors.red}Testes reprovados:${colors.reset} ${failedCount}`);
+  console.log(`  ${colors.yellow}Testes ignorados:${colors.reset} ${skippedCount}`);
 
   if (executionError) {
     console.log(`\n${colors.red}${colors.bold}FALHA CRÍTICA PRELIMINAR:${colors.reset}`);

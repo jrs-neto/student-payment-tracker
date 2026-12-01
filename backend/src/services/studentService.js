@@ -28,21 +28,48 @@ const validateAllowedKeys = (payload, allowedKeys) => {
   return keys.every((key) => allowedKeys.includes(key));
 };
 
+// Processamento dos e-mails opcionais
+const processEmail = (email, fieldName) => {
+  if (email === undefined || email === null) {
+    return null;
+  }
+
+  if (typeof email !== "string" || email.length > 150) {
+    const error = new Error(`O campo ${fieldName} deve possuir no máximo 150 caracteres.`);
+    error.status = 400;
+    throw error;
+  }
+
+  const trimmed = email.trim();
+
+  if (trimmed === "") {
+    return null;
+  }
+
+  if (!isValidEmail(trimmed)) {
+    const error = new Error(`O formato do campo ${fieldName} é inválido.`);
+    error.status = 400;
+    throw error;
+  }
+
+  return trimmed.toLowerCase();
+};
+
 export const studentService = {
   async createStudent(body, userId) {
     validateUserId(userId);
 
-    const allowedKeys = ["name", "guardian_name", "guardian_email"];
+    const allowedKeys = ["name", "guardian_name", "guardian_email", "email"];
 
     if (!validateAllowedKeys(body, allowedKeys)) {
       const error = new Error(
-        "Payload inválido. O corpo da requisição deve conter apenas name, guardian_name e guardian_email.",
+        "Payload inválido. O corpo da requisição deve conter apenas name, guardian_name, guardian_email e email.",
       );
       error.status = 400;
       throw error;
     }
 
-    const { name, guardian_name, guardian_email } = body;
+    const { name, guardian_name, guardian_email, email } = body;
 
     if (!name || typeof name !== "string" || name.trim() === "" || name.length > 150) {
       const error = new Error("O campo name é obrigatório e deve possuir no máximo 150 caracteres.");
@@ -63,33 +90,15 @@ export const studentService = {
       processedGuardianName = trimmed === "" ? null : trimmed;
     }
 
-    let processedGuardianEmail = null;
-
-    if (guardian_email !== undefined && guardian_email !== null) {
-      if (typeof guardian_email !== "string" || guardian_email.length > 150) {
-        const error = new Error("O campo guardian_email deve possuir no máximo 150 caracteres.");
-        error.status = 400;
-        throw error;
-      }
-
-      const trimmed = guardian_email.trim();
-
-      if (trimmed !== "") {
-        if (!isValidEmail(trimmed)) {
-          const error = new Error("O formato do e-mail do responsável é inválido.");
-          error.status = 400;
-          throw error;
-        }
-
-        processedGuardianEmail = trimmed.toLowerCase();
-      }
-    }
+    const processedGuardianEmail = processEmail(guardian_email, "guardian_email");
+    const processedEmail = processEmail(email, "email");
 
     return studentModel.create(
       {
         name: name.trim(),
         guardian_name: processedGuardianName,
         guardian_email: processedGuardianEmail,
+        email: processedEmail,
       },
       userId,
     );
@@ -148,15 +157,15 @@ export const studentService = {
       throw error;
     }
 
-    const allowedKeys = ["name", "guardian_name", "guardian_email"];
+    const allowedKeys = ["name", "guardian_name", "guardian_email", "email"];
 
     if (!validateAllowedKeys(body, allowedKeys)) {
-      const error = new Error("Payload inválido. Envie apenas name, guardian_name e guardian_email.");
+      const error = new Error("Payload inválido. Envie apenas name, guardian_name, guardian_email e email.");
       error.status = 400;
       throw error;
     }
 
-    const { name, guardian_name, guardian_email } = body;
+    const { name, guardian_name, guardian_email, email } = body;
 
     if (!name || typeof name !== "string" || name.trim() === "" || name.length > 150) {
       const error = new Error("O campo name é obrigatório para a atualização.");
@@ -177,27 +186,8 @@ export const studentService = {
       processedGuardianName = trimmed === "" ? null : trimmed;
     }
 
-    let processedGuardianEmail = null;
-
-    if (guardian_email !== undefined && guardian_email !== null) {
-      if (typeof guardian_email !== "string" || guardian_email.length > 150) {
-        const error = new Error("O campo guardian_email deve possuir no máximo 150 caracteres.");
-        error.status = 400;
-        throw error;
-      }
-
-      const trimmed = guardian_email.trim();
-
-      if (trimmed !== "") {
-        if (!isValidEmail(trimmed)) {
-          const error = new Error("O formato do e-mail do responsável é inválido.");
-          error.status = 400;
-          throw error;
-        }
-
-        processedGuardianEmail = trimmed.toLowerCase();
-      }
-    }
+    const processedGuardianEmail = processEmail(guardian_email, "guardian_email");
+    const processedEmail = processEmail(email, "email");
 
     const updatedStudent = await studentModel.update(
       id,
@@ -205,6 +195,7 @@ export const studentService = {
         name: name.trim(),
         guardian_name: processedGuardianName,
         guardian_email: processedGuardianEmail,
+        email: processedEmail,
       },
       userId,
     );

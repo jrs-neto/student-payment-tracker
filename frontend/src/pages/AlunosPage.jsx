@@ -84,6 +84,43 @@ export default function AlunosPage({ demoMode = false }) {
     setTimeout(() => setSuccessMessage(null), 4000);
   }
 
+  function renderContactEmail(aluno) {
+    if (aluno.guardian_email) {
+      return aluno.guardian_email;
+    }
+
+    if (aluno.email) {
+      return (
+        <span>
+          {aluno.email}
+          <span className="ml-1 text-xs text-gray-400 dark:text-gray-500">
+            (aluno)
+          </span>
+        </span>
+      );
+    }
+
+    return '-';
+  }
+
+  function getContactEmail(aluno) {
+    if (aluno.guardian_email) {
+      return {
+        email: aluno.guardian_email,
+        source: null,
+      };
+    }
+
+    if (aluno.email) {
+      return {
+        email: aluno.email,
+        source: 'aluno',
+      };
+    }
+
+    return null;
+  }
+
   // Função auxiliar para ordenar alfabeticamente considerando acentos da língua portuguesa
   const ordenarPorNome = (a, b) => {
     const nomeA = a.name || '';
@@ -156,7 +193,7 @@ export default function AlunosPage({ demoMode = false }) {
                         Nº / Nome
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Responsável</th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">E-mail do Responsável</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">E-mail de contato</th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Situação</th>
                       <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Ações</th>
                     </tr>
@@ -178,10 +215,40 @@ export default function AlunosPage({ demoMode = false }) {
                             {aluno.name}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
-                            {aluno.guardian_name || '-'}
+                            {(() => {
+                              const contact = getContactEmail(aluno);
+
+                              if (!contact) return '-';
+
+                              return (
+                                <span>
+                                  {contact.email}
+                                  {contact.source && (
+                                    <span className="ml-1 text-xs text-gray-400 dark:text-gray-500">
+                                      (aluno)
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
-                            {aluno.guardian_email || '-'}
+                            {(() => {
+                              const contact = getContactEmail(aluno);
+
+                              if (!contact) return '-';
+
+                              return (
+                                <span>
+                                  {contact.email}
+                                  {contact.source && (
+                                    <span className="ml-1 text-xs text-gray-400 dark:text-gray-500">
+                                      (aluno)
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm">
                             <span className="px-2.5 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 dark:bg-green-900/40 text-green-800 dark:text-green-300 border border-green-200 dark:border-green-800">
@@ -238,7 +305,7 @@ export default function AlunosPage({ demoMode = false }) {
                       <tr>
                         <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Nome</th>
                         <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Responsável</th>
-                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">E-mail do Responsável</th>
+                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">E-mail de contato</th>
                         <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Situação</th>
                         <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Ações</th>
                       </tr>
@@ -260,7 +327,7 @@ export default function AlunosPage({ demoMode = false }) {
                               {aluno.guardian_name || '-'}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
-                              {aluno.guardian_email || '-'}
+                              {renderContactEmail(aluno)}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap text-sm">
                               <span className="px-2.5 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-900">
