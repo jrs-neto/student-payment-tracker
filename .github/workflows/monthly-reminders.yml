@@ -1,0 +1,49 @@
+name: Monthly payment reminders
+
+on:
+  schedule:
+    - cron: "0 12 * * *" # 09:00 em America/Sao_Paulo
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simular a execução sem enviar e-mails"
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: monthly-payment-reminders
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  send-reminders:
+    name: Process monthly reminders
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
+      GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+      GMAIL_OAUTH_REFRESH_TOKEN: ${{ secrets.GMAIL_OAUTH_REFRESH_TOKEN }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run monthly reminders
+        working-directory: backend
+        run: npm run reminders:send
