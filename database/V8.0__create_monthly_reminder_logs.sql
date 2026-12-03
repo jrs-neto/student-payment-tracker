@@ -39,4 +39,8 @@ CREATE INDEX IF NOT EXISTS idx_monthly_reminder_logs_user
 CREATE INDEX IF NOT EXISTS idx_monthly_reminder_logs_record
     ON public.monthly_reminder_logs(monthly_record_id);
 
+CREATE INDEX IF NOT EXISTS idx_monthly_records_pending_due_date
+    ON public.monthly_records(due_date)
+    WHERE is_paid = FALSE;
+
 COMMIT;
