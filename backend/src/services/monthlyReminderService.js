@@ -163,7 +163,7 @@ async function getPreviewRows(client, today) {
             ELSE '1_day'
           END
           AND l.due_date = mr.due_date
-          AND l.status IN ('sent', 'processing', 'failed')
+          AND l.status IN ('sent', 'processing', 'pending', 'failed')
       )
 
     UNION ALL
@@ -192,7 +192,7 @@ async function getPreviewRows(client, today) {
      AND rm.user_id = mr.user_id
     JOIN users u
       ON u.id = mr.user_id
-    WHERE l.status = 'failed'
+    WHERE l.status IN ('pending', 'failed')
       AND l.attempt_count < $2
       AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
       AND mr.due_date > $1::date
@@ -232,7 +232,7 @@ async function claimReminderRows(client, today) {
        AND rm.user_id = mr.user_id
       JOIN users u
         ON u.id = mr.user_id
-      WHERE l.status = 'failed'
+      WHERE l.status IN ('pending', 'failed')
         AND l.attempt_count < $2
         AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
         AND mr.due_date > $1::date
@@ -372,7 +372,7 @@ export const monthlyReminderService = {
             processing_started_at = NULL,
             updated_at = NOW(),
             last_error = 'Mensalidade paga, excluída ou com vencimento alterado.'
-          WHERE l.status = 'failed'
+          WHERE l.status IN ('pending', 'failed')
             AND NOT EXISTS (
               SELECT 1
               FROM monthly_records mr
@@ -410,7 +410,7 @@ export const monthlyReminderService = {
             END,
             mr.due_date,
             ${RECIPIENT_SQL},
-            'failed',
+            'pending',
             0,
             NOW()
           FROM monthly_records mr
@@ -426,7 +426,7 @@ export const monthlyReminderService = {
           ON CONFLICT (monthly_record_id, reminder_type, due_date)
           DO UPDATE SET
             recipient_email = EXCLUDED.recipient_email,
-            status = 'failed',
+            status = 'pending',
             attempt_count = 0,
             next_attempt_at = NOW(),
             last_error = NULL,
