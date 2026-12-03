@@ -80,23 +80,27 @@ function formatAmount(value) {
   }).format(Number(value));
 }
 
-export function buildReminderEmail(rows) {
+export function buildReminderEmail(rows, today = getSaoPauloDate()) {
   const hasSevenDayReminder = rows.some((row) => row.reminder_type === "7_days");
   const hasOneDayReminder = rows.some((row) => row.reminder_type === "1_day");
 
   let subject = "Lembrete de mensalidade";
   if (hasSevenDayReminder && hasOneDayReminder) {
     subject = "Lembretes de mensalidades";
-  } else if (hasSevenDayReminder) {
-    subject = "Lembrete: mensalidade vence em 7 dias";
   } else if (hasOneDayReminder) {
     subject = "Lembrete: mensalidade vence amanhã";
   }
 
   const items = rows.map((row) => {
-    const reminderLabel = row.reminder_type === "7_days"
-      ? "Vencimento em 7 dias"
-      : "Vencimento amanhã";
+    let reminderLabel = "Vencimento amanhã";
+
+    if (row.reminder_type === "7_days") {
+      const dueDate = new Date(`${row.due_date}T00:00:00.000Z`);
+      const todayDate = new Date(`${today}T00:00:00.000Z`);
+      const daysUntilDue = Math.round((dueDate.getTime() - todayDate.getTime()) / 86400000);
+      const dayLabel = daysUntilDue === 1 ? "dia" : "dias";
+      reminderLabel = `Vencimento em ${daysUntilDue} ${dayLabel}`;
+    }
 
     return [
       `Aluno: ${row.student_name}`,
@@ -192,6 +196,7 @@ async function getPreviewRows(client, today) {
       AND l.attempt_count < $2
       AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
       AND mr.due_date > $1::date
+      AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
       AND u.is_demo = FALSE
       AND ${RECIPIENT_SQL} IS NOT NULL
     ORDER BY recipient_email, due_date, monthly_record_id;
@@ -231,6 +236,7 @@ async function claimReminderRows(client, today) {
         AND l.attempt_count < $2
         AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
         AND mr.due_date > $1::date
+        AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
         AND u.is_demo = FALSE
         AND ${RECIPIENT_SQL} IS NOT NULL
       ORDER BY l.id
@@ -376,6 +382,7 @@ export const monthlyReminderService = {
                 AND mr.is_paid = FALSE
                 AND mr.due_date = l.due_date
                 AND mr.due_date > $1::date
+                AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
                 AND u.is_demo = FALSE
             );
         `,
@@ -448,7 +455,7 @@ export const monthlyReminderService = {
 
     for (const { recipient, rows: groupRows } of groups.values()) {
       const logIds = groupRows.map((row) => row.log_id);
-      const { subject, text } = buildReminderEmail(groupRows);
+      const { subject, text } = buildReminderEmail(groupRows, today);
 
       try {
         const result = await sendEmail({ recipient, subject, text });
