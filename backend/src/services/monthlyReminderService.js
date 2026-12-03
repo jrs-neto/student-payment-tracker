@@ -352,7 +352,7 @@ export const monthlyReminderService = {
             updated_at = NOW(),
             last_error = COALESCE(last_error, 'Execução anterior interrompida.')
           WHERE status = 'processing'
-            AND processing_started_at < NOW() - ($1 * INTERVAL '1 minute');
+            AND processing_started_at < NOW() - ($1::integer * INTERVAL '1 minute');
         `,
         [STALE_PROCESSING_MINUTES],
       );
