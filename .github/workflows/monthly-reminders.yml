@@ -1,0 +1,63 @@
+name: Monthly payment reminders
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview only or send real reminder emails"
+        required: true
+        type: choice
+        options:
+          - preview
+          - send
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monthly-payment-reminders
+  cancel-in-progress: false
+
+jobs:
+  monthly-reminders:
+    name: Process monthly reminders
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
+      GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+      GMAIL_OAUTH_REFRESH_TOKEN: ${{ secrets.GMAIL_OAUTH_REFRESH_TOKEN }}
+      REMINDER_MODE: ${{ inputs.mode }}
+      ENABLE_EMAIL_SENDING: ${{ inputs.mode == 'send' && 'true' || 'false' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Validate required configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in DATABASE_URL GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CLIENT_SECRET GMAIL_OAUTH_REFRESH_TOKEN; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required GitHub Secret is missing: $name"
+              exit 1
+            fi
+          done
+
+      - name: Run reminder job
+        run: node scripts/sendMonthlyReminders.js
