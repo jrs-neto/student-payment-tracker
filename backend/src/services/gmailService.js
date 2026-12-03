@@ -1,6 +1,9 @@
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 
+let cachedAccessToken = null;
+let accessTokenExpiresAt = 0;
+
 function getRequiredEnvironmentValue(name) {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -10,6 +13,10 @@ function getRequiredEnvironmentValue(name) {
 }
 
 async function getAccessToken() {
+  if (cachedAccessToken && accessTokenExpiresAt > Date.now() + 60000) {
+    return cachedAccessToken;
+  }
+
   const clientId = getRequiredEnvironmentValue("GMAIL_OAUTH_CLIENT_ID");
   const clientSecret = getRequiredEnvironmentValue("GMAIL_OAUTH_CLIENT_SECRET");
   const refreshToken = getRequiredEnvironmentValue("GMAIL_OAUTH_REFRESH_TOKEN");
@@ -33,7 +40,10 @@ async function getAccessToken() {
     throw new Error(`Falha ao renovar autorização Google (HTTP ${response.status}): ${reason}`);
   }
 
-  return data.access_token;
+  cachedAccessToken = data.access_token;
+  accessTokenExpiresAt = Date.now() + Math.max(Number(data.expires_in) || 3600, 60) * 1000;
+
+  return cachedAccessToken;
 }
 
 export async function sendGmailMessage({ recipient, subject, text }) {
