@@ -30,19 +30,20 @@ test("4. Retorna null quando nenhum endereço é válido", () => {
   assert.equal(resolveRecipientEmail("invalido", "tambem-invalido"), null);
 });
 
-test("5. Agrupa mensalidades pelo mesmo endereço sem diferenciar maiúsculas", () => {
+test("5. Agrupa pelo endereço dentro do mesmo usuário, sem misturar contas", () => {
   const groups = groupReminderRows([
-    { recipient_email: "RESPONSAVEL@example.com", monthly_record_id: 1 },
-    { recipient_email: "responsavel@example.com", monthly_record_id: 2 },
-    { recipient_email: "outro@example.com", monthly_record_id: 3 },
-    { recipient_email: "inválido", monthly_record_id: 4 },
+    { user_id: 10, recipient_email: "RESPONSAVEL@example.com", monthly_record_id: 1 },
+    { user_id: 10, recipient_email: "responsavel@example.com", monthly_record_id: 2 },
+    { user_id: 10, recipient_email: "outro@example.com", monthly_record_id: 3 },
+    { user_id: 20, recipient_email: "responsavel@example.com", monthly_record_id: 4 },
+    { user_id: 10, recipient_email: "inválido", monthly_record_id: 5 },
   ]);
 
-  assert.equal(groups.size, 2);
-  assert.equal(groups.get("responsavel@example.com").length, 2);
-  assert.equal(groups.get("outro@example.com").length, 1);
+  assert.equal(groups.size, 3);
+  assert.equal(groups.get("10:responsavel@example.com").rows.length, 2);
+  assert.equal(groups.get("10:outro@example.com").rows.length, 1);
+  assert.equal(groups.get("20:responsavel@example.com").rows.length, 1);
 });
-
 test("6. Monta e-mail com os dados e o tipo correto de lembrete", () => {
   const email = buildReminderEmail([
     {
