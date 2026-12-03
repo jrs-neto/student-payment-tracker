@@ -46,8 +46,10 @@ export function groupReminderRows(rows) {
     const recipient = String(row.recipient_email || "").trim().toLowerCase();
     if (!EMAIL_PATTERN.test(recipient)) continue;
 
-    if (!groups.has(recipient)) groups.set(recipient, []);
-    groups.get(recipient).push(row);
+    const ownerId = String(row.user_id ?? row.userId ?? "missing-user");
+    const groupKey = `${ownerId}:${recipient}`;
+    if (!groups.has(groupKey)) groups.set(groupKey, { recipient, rows: [] });
+    groups.get(groupKey).rows.push(row);
   }
 
   return groups;
@@ -157,7 +159,7 @@ async function getPreviewRows(client, today) {
             ELSE '1_day'
           END
           AND l.due_date = mr.due_date
-          AND l.status IN ('sent', 'processing')
+          AND l.status IN ('sent', 'processing', 'failed')
       )
 
     UNION ALL
@@ -325,15 +327,6 @@ export const monthlyReminderService = {
       today,
       eligibleRecords: result.length,
       recipientGroups: groups.size,
-      groups: [...groups.entries()].map(([recipient, rows]) => ({
-        recipient,
-        recordCount: rows.length,
-        reminders: rows.map((row) => ({
-          studentName: row.student_name,
-          dueDate: row.due_date,
-          reminderType: row.reminder_type,
-        })),
-      })),
     };
   },
 
@@ -453,7 +446,7 @@ export const monthlyReminderService = {
     let sentGroups = 0;
     let failedGroups = 0;
 
-    for (const [recipient, groupRows] of groups.entries()) {
+    for (const { recipient, rows: groupRows } of groups.values()) {
       const logIds = groupRows.map((row) => row.log_id);
       const { subject, text } = buildReminderEmail(groupRows);
 
