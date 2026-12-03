@@ -1,6 +1,6 @@
 import pool from "../config/database.js";
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\\.[^\s@]+$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_ATTEMPTS = 3;
 const STALE_PROCESSING_MINUTES = 15;
 
