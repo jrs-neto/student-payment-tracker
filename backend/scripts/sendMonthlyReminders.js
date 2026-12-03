@@ -13,7 +13,7 @@ const ADVISORY_LOCK_NAMESPACE = 20261203;
 const ADVISORY_LOCK_KEY = 1;
 const EMAIL_SQL_PATTERN = "^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$";
 
-const dryRun = process.env.DRY_RUN === "true";
+const dryRun = process.env.DRY_RUN === "true" || process.env.ENABLE_MONTHLY_REMINDERS !== "true";
 
 function getContactSql() {
   return `
