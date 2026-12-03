@@ -242,7 +242,7 @@ async function registerNewCandidates(candidates) {
             WHEN existing.status = 'cancelled'
              AND existing.sent_at IS NULL
             THEN EXCLUDED.recipient_email
-            ELSE public.monthly_reminder_logs.recipient_email
+            ELSE existing.recipient_email
           END,
           status = CASE
             WHEN existing.status = 'cancelled'
