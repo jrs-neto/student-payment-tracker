@@ -4,6 +4,7 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS public.monthly_reminder_logs (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id INTEGER NOT NULL,
+    -- Sem FK para preservar o histórico mesmo após a exclusão da mensalidade.
     monthly_record_id INTEGER NOT NULL,
     reminder_type VARCHAR(10) NOT NULL
         CHECK (reminder_type IN ('7_days', '1_day')),
