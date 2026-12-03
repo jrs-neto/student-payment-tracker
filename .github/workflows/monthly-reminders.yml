@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   send-reminders:
+    if: github.event_name == 'workflow_dispatch' || vars.MONTHLY_REMINDERS_ENABLED == 'true'
     name: Process monthly reminders
     runs-on: ubuntu-latest
     timeout-minutes: 10
