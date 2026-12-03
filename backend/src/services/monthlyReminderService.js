@@ -6,9 +6,9 @@ const STALE_PROCESSING_MINUTES = 15;
 
 const RECIPIENT_SQL = `
   CASE
-    WHEN NULLIF(BTRIM(s.guardian_email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'
+    WHEN NULLIF(BTRIM(s.guardian_email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
       THEN LOWER(BTRIM(s.guardian_email))
-    WHEN NULLIF(BTRIM(s.email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'
+    WHEN NULLIF(BTRIM(s.email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
       THEN LOWER(BTRIM(s.email))
     ELSE NULL
   END
