@@ -62,7 +62,7 @@ test("6. Monta e-mail com os dados e o tipo correto de lembrete", () => {
       amount: "420.00",
       due_date: "2026-12-04",
     },
-  ]);
+  ], "2026-12-03");
 
   assert.equal(email.subject, "Lembretes de mensalidades");
   assert.match(email.text, /Ana Lima/);
