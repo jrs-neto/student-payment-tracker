@@ -1,6 +1,8 @@
 name: Monthly payment reminders
 
 on:
+  schedule:
+    - cron: "0 12 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -21,6 +23,7 @@ concurrency:
 
 jobs:
   monthly-reminders:
+    if: github.event_name != 'schedule' || vars.MONTHLY_REMINDERS_ENABLED == 'true'
     name: Process monthly reminders
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,8 +35,8 @@ jobs:
       GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
       GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
       GMAIL_OAUTH_REFRESH_TOKEN: ${{ secrets.GMAIL_OAUTH_REFRESH_TOKEN }}
-      REMINDER_MODE: ${{ inputs.mode }}
-      ENABLE_EMAIL_SENDING: ${{ inputs.mode == 'send' && 'true' || 'false' }}
+      REMINDER_MODE: ${{ github.event_name == 'schedule' && 'send' || inputs.mode || 'preview' }}
+      ENABLE_EMAIL_SENDING: ${{ (github.event_name == 'schedule' && vars.MONTHLY_REMINDERS_ENABLED == 'true') || inputs.mode == 'send' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
