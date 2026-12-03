@@ -3,26 +3,29 @@ import pool from "../src/config/database.js";
 import { monthlyReminderService } from "../src/services/monthlyReminderService.js";
 import { sendGmailMessage } from "../src/services/gmailService.js";
 
-const mode = process.env.REMINDER_MODE || "preview";
+async function main() {
+  const mode = process.env.REMINDER_MODE || "preview";
 
-if (!["preview", "send"].includes(mode)) {
-  throw new Error("REMINDER_MODE deve ser 'preview' ou 'send'.");
-}
+  try {
+    if (!["preview", "send"].includes(mode)) {
+      throw new Error("REMINDER_MODE deve ser 'preview' ou 'send'.");
+    }
 
-if (mode === "send" && process.env.ENABLE_EMAIL_SENDING !== "true") {
-  throw new Error("Envio bloqueado. Defina ENABLE_EMAIL_SENDING=true para confirmar.");
-}
+    if (mode === "send" && process.env.ENABLE_EMAIL_SENDING !== "true") {
+      throw new Error("Envio bloqueado. Defina ENABLE_EMAIL_SENDING=true para confirmar.");
+    }
 
-try {
-  if (mode === "preview") {
-    const preview = await monthlyReminderService.preview();
+    if (mode === "preview") {
+      const preview = await monthlyReminderService.preview();
 
-    console.log("Prévia dos lembretes concluída.");
-    console.log(`Data de referência (America/Sao_Paulo): ${preview.today}`);
-    console.log(`Mensalidades elegíveis: ${preview.eligibleRecords}`);
-    console.log(`Grupos de destinatários: ${preview.recipientGroups}`);
-    console.log("Nenhum e-mail foi enviado e nenhum registro de histórico foi alterado.");
-  } else {
+      console.log("Prévia dos lembretes concluída.");
+      console.log(`Data de referência (America/Sao_Paulo): ${preview.today}`);
+      console.log(`Mensalidades elegíveis: ${preview.eligibleRecords}`);
+      console.log(`Grupos de destinatários: ${preview.recipientGroups}`);
+      console.log("Nenhum e-mail foi enviado e nenhum registro de histórico foi alterado.");
+      return;
+    }
+
     const result = await monthlyReminderService.send({
       sendEmail: sendGmailMessage,
     });
@@ -37,7 +40,12 @@ try {
     if (result.failedGroups > 0) {
       process.exitCode = 1;
     }
+  } finally {
+    await pool.end();
   }
-} finally {
-  await pool.end();
 }
+
+main().catch((error) => {
+  console.error("Falha no processamento de lembretes:", error.message);
+  process.exitCode = 1;
+});
