@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS public.monthly_reminder_logs (
     due_date DATE NOT NULL,
     recipient_email VARCHAR(320) NOT NULL,
     status VARCHAR(12) NOT NULL
-        CHECK (status IN ('processing', 'sent', 'failed', 'cancelled')),
+        CHECK (status IN ('pending', 'processing', 'sent', 'failed', 'cancelled')),
     attempt_count SMALLINT NOT NULL DEFAULT 0
         CHECK (attempt_count >= 0 AND attempt_count <= 3),
     next_attempt_at TIMESTAMP WITH TIME ZONE,
