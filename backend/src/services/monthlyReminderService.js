@@ -1,0 +1,483 @@
+import pool from "../config/database.js";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_ATTEMPTS = 3;
+const STALE_PROCESSING_MINUTES = 15;
+
+const RECIPIENT_SQL = `
+  CASE
+    WHEN NULLIF(BTRIM(s.guardian_email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'
+      THEN LOWER(BTRIM(s.guardian_email))
+    WHEN NULLIF(BTRIM(s.email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'
+      THEN LOWER(BTRIM(s.email))
+    ELSE NULL
+  END
+`;
+
+export function getSaoPauloDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  return `${year}-${month}-${day}`;
+}
+
+export function resolveRecipientEmail(guardianEmail, studentEmail) {
+  const guardian = typeof guardianEmail === "string" ? guardianEmail.trim() : "";
+  if (EMAIL_PATTERN.test(guardian)) return guardian.toLowerCase();
+
+  const student = typeof studentEmail === "string" ? studentEmail.trim() : "";
+  if (EMAIL_PATTERN.test(student)) return student.toLowerCase();
+
+  return null;
+}
+
+export function groupReminderRows(rows) {
+  const groups = new Map();
+
+  for (const row of rows) {
+    const recipient = String(row.recipient_email || "").trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(recipient)) continue;
+
+    if (!groups.has(recipient)) groups.set(recipient, []);
+    groups.get(recipient).push(row);
+  }
+
+  return groups;
+}
+
+function formatDueDate(value) {
+  const [year, month, day] = String(value).slice(0, 10).split("-").map(Number);
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "UTC",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function formatCompetency(year, month) {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "UTC",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(Date.UTC(Number(year), Number(month) - 1, 1)));
+}
+
+function formatAmount(value) {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(Number(value));
+}
+
+export function buildReminderEmail(rows) {
+  const hasSevenDayReminder = rows.some((row) => row.reminder_type === "7_days");
+  const hasOneDayReminder = rows.some((row) => row.reminder_type === "1_day");
+
+  let subject = "Lembrete de mensalidade";
+  if (hasSevenDayReminder && hasOneDayReminder) {
+    subject = "Lembretes de mensalidades";
+  } else if (hasSevenDayReminder) {
+    subject = "Lembrete: mensalidade vence em 7 dias";
+  } else if (hasOneDayReminder) {
+    subject = "Lembrete: mensalidade vence amanhã";
+  }
+
+  const items = rows.map((row) => {
+    const reminderLabel = row.reminder_type === "7_days"
+      ? "Vencimento em 7 dias"
+      : "Vencimento amanhã";
+
+    return [
+      `Aluno: ${row.student_name}`,
+      `Competência: ${formatCompetency(row.reference_year, row.reference_month)}`,
+      `Valor: ${formatAmount(row.amount)}`,
+      `Vencimento: ${formatDueDate(row.due_date)}`,
+      `Aviso: ${reminderLabel}`,
+    ].join("\n");
+  });
+
+  const text = [
+    "Olá!",
+    "",
+    "Este é um lembrete automático do Student Payment Tracker sobre mensalidades pendentes:",
+    "",
+    items.join("\n\n------------------------------\n\n"),
+    "",
+    "Caso o pagamento já tenha sido realizado, desconsidere esta mensagem.",
+    "",
+    "Esta é uma mensagem automática. Não é necessário responder.",
+  ].join("\n");
+
+  return { subject, text };
+}
+
+async function getPreviewRows(client, today) {
+  const query = `
+    SELECT
+      mr.id AS monthly_record_id,
+      mr.user_id,
+      mr.student_name,
+      mr.amount::text AS amount,
+      mr.due_date::text AS due_date,
+      rm.year AS reference_year,
+      rm.month AS reference_month,
+      ${RECIPIENT_SQL} AS recipient_email,
+      CASE
+        WHEN mr.due_date = $1::date + 7 THEN '7_days'
+        ELSE '1_day'
+      END AS reminder_type
+    FROM monthly_records mr
+    JOIN students s
+      ON s.id = mr.student_id
+     AND s.user_id = mr.user_id
+    JOIN reference_months rm
+      ON rm.id = mr.reference_month_id
+     AND rm.user_id = mr.user_id
+    JOIN users u
+      ON u.id = mr.user_id
+    WHERE mr.is_paid = FALSE
+      AND u.is_demo = FALSE
+      AND mr.due_date IN ($1::date + 7, $1::date + 1)
+      AND ${RECIPIENT_SQL} IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM monthly_reminder_logs l
+        WHERE l.monthly_record_id = mr.id
+          AND l.reminder_type = CASE
+            WHEN mr.due_date = $1::date + 7 THEN '7_days'
+            ELSE '1_day'
+          END
+          AND l.due_date = mr.due_date
+          AND l.status IN ('sent', 'processing')
+      )
+
+    UNION ALL
+
+    SELECT
+      mr.id AS monthly_record_id,
+      mr.user_id,
+      mr.student_name,
+      mr.amount::text AS amount,
+      mr.due_date::text AS due_date,
+      rm.year AS reference_year,
+      rm.month AS reference_month,
+      ${RECIPIENT_SQL} AS recipient_email,
+      l.reminder_type
+    FROM monthly_reminder_logs l
+    JOIN monthly_records mr
+      ON mr.id = l.monthly_record_id
+     AND mr.user_id = l.user_id
+     AND mr.due_date = l.due_date
+     AND mr.is_paid = FALSE
+    JOIN students s
+      ON s.id = mr.student_id
+     AND s.user_id = mr.user_id
+    JOIN reference_months rm
+      ON rm.id = mr.reference_month_id
+     AND rm.user_id = mr.user_id
+    JOIN users u
+      ON u.id = mr.user_id
+    WHERE l.status = 'failed'
+      AND l.attempt_count < $2
+      AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
+      AND mr.due_date > $1::date
+      AND u.is_demo = FALSE
+      AND ${RECIPIENT_SQL} IS NOT NULL
+    ORDER BY recipient_email, due_date, monthly_record_id;
+  `;
+
+  const result = await client.query(query, [today, MAX_ATTEMPTS]);
+  return result.rows;
+}
+
+async function claimReminderRows(client, today) {
+  const query = `
+    WITH claimable AS (
+      SELECT
+        l.id,
+        ${RECIPIENT_SQL} AS recipient_email,
+        mr.student_name,
+        mr.amount::text AS amount,
+        mr.due_date::text AS due_date,
+        rm.year AS reference_year,
+        rm.month AS reference_month,
+        l.reminder_type
+      FROM monthly_reminder_logs l
+      JOIN monthly_records mr
+        ON mr.id = l.monthly_record_id
+       AND mr.user_id = l.user_id
+       AND mr.due_date = l.due_date
+       AND mr.is_paid = FALSE
+      JOIN students s
+        ON s.id = mr.student_id
+       AND s.user_id = mr.user_id
+      JOIN reference_months rm
+        ON rm.id = mr.reference_month_id
+       AND rm.user_id = mr.user_id
+      JOIN users u
+        ON u.id = mr.user_id
+      WHERE l.status = 'failed'
+        AND l.attempt_count < $2
+        AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
+        AND mr.due_date > $1::date
+        AND u.is_demo = FALSE
+        AND ${RECIPIENT_SQL} IS NOT NULL
+      ORDER BY l.id
+      FOR UPDATE OF l SKIP LOCKED
+    ),
+    claimed AS (
+      UPDATE monthly_reminder_logs l
+      SET
+        status = 'processing',
+        recipient_email = c.recipient_email,
+        attempt_count = l.attempt_count + 1,
+        next_attempt_at = NULL,
+        processing_started_at = NOW(),
+        updated_at = NOW(),
+        last_error = NULL
+      FROM claimable c
+      WHERE l.id = c.id
+      RETURNING
+        l.id,
+        l.user_id,
+        l.monthly_record_id,
+        l.reminder_type,
+        l.due_date,
+        l.recipient_email
+    )
+    SELECT
+      c.id AS log_id,
+      c.user_id,
+      c.monthly_record_id,
+      c.reminder_type,
+      c.due_date::text AS due_date,
+      c.recipient_email,
+      q.student_name,
+      q.amount,
+      q.reference_year,
+      q.reference_month
+    FROM claimed c
+    JOIN claimable q ON q.id = c.id
+    ORDER BY c.recipient_email, c.due_date, c.monthly_record_id;
+  `;
+
+  const result = await client.query(query, [today, MAX_ATTEMPTS]);
+  return result.rows;
+}
+
+async function markGroupSent(logIds, messageId) {
+  await pool.query(
+    `
+      UPDATE monthly_reminder_logs
+      SET
+        status = 'sent',
+        gmail_message_id = $2,
+        sent_at = NOW(),
+        processing_started_at = NULL,
+        updated_at = NOW(),
+        last_error = NULL
+      WHERE id = ANY($1::bigint[])
+        AND status = 'processing';
+    `,
+    [logIds, messageId || null],
+  );
+}
+
+async function markGroupFailed(logIds, error) {
+  const message = String(error?.message || error || "Erro desconhecido").slice(0, 2000);
+
+  await pool.query(
+    `
+      UPDATE monthly_reminder_logs
+      SET
+        status = 'failed',
+        next_attempt_at = CASE
+          WHEN attempt_count < $2 THEN NOW() + INTERVAL '1 hour'
+          ELSE NULL
+        END,
+        processing_started_at = NULL,
+        updated_at = NOW(),
+        last_error = $3
+      WHERE id = ANY($1::bigint[])
+        AND status = 'processing';
+    `,
+    [logIds, MAX_ATTEMPTS, message],
+  );
+}
+
+export const monthlyReminderService = {
+  async preview() {
+    const today = getSaoPauloDate();
+    const result = await getPreviewRows(pool, today);
+    const groups = groupReminderRows(result);
+
+    return {
+      dryRun: true,
+      today,
+      eligibleRecords: result.length,
+      recipientGroups: groups.size,
+      groups: [...groups.entries()].map(([recipient, rows]) => ({
+        recipient,
+        recordCount: rows.length,
+        reminders: rows.map((row) => ({
+          studentName: row.student_name,
+          dueDate: row.due_date,
+          reminderType: row.reminder_type,
+        })),
+      })),
+    };
+  },
+
+  async send({ sendEmail }) {
+    if (typeof sendEmail !== "function") {
+      throw new TypeError("A função sendEmail é obrigatória.");
+    }
+
+    const today = getSaoPauloDate();
+    const client = await pool.connect();
+    let rows = [];
+
+    try {
+      await client.query("BEGIN");
+
+      await client.query(
+        `
+          UPDATE monthly_reminder_logs
+          SET
+            status = 'failed',
+            next_attempt_at = NOW(),
+            processing_started_at = NULL,
+            updated_at = NOW(),
+            last_error = COALESCE(last_error, 'Execução anterior interrompida.')
+          WHERE status = 'processing'
+            AND processing_started_at < NOW() - ($1 * INTERVAL '1 minute');
+        `,
+        [STALE_PROCESSING_MINUTES],
+      );
+
+      await client.query(
+        `
+          UPDATE monthly_reminder_logs l
+          SET
+            status = 'cancelled',
+            next_attempt_at = NULL,
+            processing_started_at = NULL,
+            updated_at = NOW(),
+            last_error = 'Mensalidade paga, excluída ou com vencimento alterado.'
+          WHERE l.status = 'failed'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM monthly_records mr
+              JOIN users u ON u.id = mr.user_id
+              WHERE mr.id = l.monthly_record_id
+                AND mr.user_id = l.user_id
+                AND mr.is_paid = FALSE
+                AND mr.due_date = l.due_date
+                AND mr.due_date > $1::date
+                AND u.is_demo = FALSE
+            );
+        `,
+        [today],
+      );
+
+      await client.query(
+        `
+          INSERT INTO monthly_reminder_logs (
+            user_id,
+            monthly_record_id,
+            reminder_type,
+            due_date,
+            recipient_email,
+            status,
+            attempt_count,
+            next_attempt_at
+          )
+          SELECT
+            mr.user_id,
+            mr.id,
+            CASE
+              WHEN mr.due_date = $1::date + 7 THEN '7_days'
+              ELSE '1_day'
+            END,
+            mr.due_date,
+            ${RECIPIENT_SQL},
+            'failed',
+            0,
+            NOW()
+          FROM monthly_records mr
+          JOIN students s
+            ON s.id = mr.student_id
+           AND s.user_id = mr.user_id
+          JOIN users u
+            ON u.id = mr.user_id
+          WHERE mr.is_paid = FALSE
+            AND u.is_demo = FALSE
+            AND mr.due_date IN ($1::date + 7, $1::date + 1)
+            AND ${RECIPIENT_SQL} IS NOT NULL
+          ON CONFLICT (monthly_record_id, reminder_type, due_date)
+          DO UPDATE SET
+            recipient_email = EXCLUDED.recipient_email,
+            status = 'failed',
+            attempt_count = 0,
+            next_attempt_at = NOW(),
+            last_error = NULL,
+            updated_at = NOW()
+          WHERE monthly_reminder_logs.status = 'cancelled';
+        `,
+        [today],
+      );
+
+      rows = await claimReminderRows(client, today);
+      await client.query("COMMIT");
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Falha ao reverter transação de lembretes:", rollbackError.message);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const groups = groupReminderRows(rows);
+    let sentGroups = 0;
+    let failedGroups = 0;
+
+    for (const [recipient, groupRows] of groups.entries()) {
+      const logIds = groupRows.map((row) => row.log_id);
+      const { subject, text } = buildReminderEmail(groupRows);
+
+      try {
+        const result = await sendEmail({ recipient, subject, text });
+        await markGroupSent(logIds, result?.messageId || null);
+        sentGroups += 1;
+      } catch (error) {
+        failedGroups += 1;
+        try {
+          await markGroupFailed(logIds, error);
+        } catch (updateError) {
+          console.error("Não foi possível registrar falha de envio:", updateError.message);
+        }
+        console.error("Falha ao enviar um grupo de lembretes:", error.message);
+      }
+    }
+
+    return {
+      today,
+      claimedRecords: rows.length,
+      recipientGroups: groups.size,
+      sentGroups,
+      failedGroups,
+    };
+  },
+};
