@@ -1,0 +1,106 @@
+name: Gmail delivery test
+
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: "E-mail que receberá a mensagem de teste"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  send-test-email:
+    name: Send one test email
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Exchange refresh token and send test email
+        env:
+          GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
+          GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+          GMAIL_OAUTH_REFRESH_TOKEN: ${{ secrets.GMAIL_OAUTH_REFRESH_TOKEN }}
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          node <<'NODE'
+          const required = [
+            'GMAIL_OAUTH_CLIENT_ID',
+            'GMAIL_OAUTH_CLIENT_SECRET',
+            'GMAIL_OAUTH_REFRESH_TOKEN',
+            'RECIPIENT'
+          ];
+
+          for (const name of required) {
+            if (!process.env[name]?.trim()) {
+              throw new Error(`Required value is missing: ${name}`);
+            }
+          }
+
+          const recipient = process.env.RECIPIENT.trim();
+          if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient)) {
+            throw new Error('The recipient email address is invalid.');
+          }
+
+          const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              client_id: process.env.GMAIL_OAUTH_CLIENT_ID,
+              client_secret: process.env.GMAIL_OAUTH_CLIENT_SECRET,
+              refresh_token: process.env.GMAIL_OAUTH_REFRESH_TOKEN,
+              grant_type: 'refresh_token'
+            })
+          });
+
+          const tokenData = await tokenResponse.json();
+          if (!tokenResponse.ok || !tokenData.access_token) {
+            throw new Error(
+              `Google token refresh failed (HTTP ${tokenResponse.status}): ${tokenData.error_description || tokenData.error || 'unknown error'}`
+            );
+          }
+
+          const subject = 'Teste de envio - Student Payment Tracker';
+          const body = [
+            'Este e um e-mail de teste do Student Payment Tracker.',
+            '',
+            'A integracao com a Gmail API foi autorizada e o GitHub Actions conseguiu enviar esta mensagem.',
+            '',
+            'Nenhum lembrete de mensalidade foi enviado.'
+          ].join('\\r\\n');
+
+          const mimeMessage = [
+            `To: ${recipient}`,
+            `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
+            'MIME-Version: 1.0',
+            'Content-Type: text/plain; charset=UTF-8',
+            'Content-Transfer-Encoding: 8bit',
+            '',
+            body
+          ].join('\\r\\n');
+
+          const raw = Buffer.from(mimeMessage, 'utf8').toString('base64url');
+
+          const sendResponse = await fetch(
+            'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${tokenData.access_token}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ raw })
+            }
+          );
+
+          if (!sendResponse.ok) {
+            const errorData = await sendResponse.json().catch(() => ({}));
+            throw new Error(
+              `Gmail send failed (HTTP ${sendResponse.status}): ${errorData.error?.message || 'unknown error'}`
+            );
+          }
+
+          console.log(`Test email accepted by Gmail for recipient: ${recipient}`);
+          console.log('No credentials or access tokens were printed.');
+          NODE
