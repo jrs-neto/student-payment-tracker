@@ -227,7 +227,7 @@ async function registerNewCandidates(candidates) {
   for (const candidate of candidates) {
     await pool.query(
       `
-        INSERT INTO public.monthly_reminder_logs (
+        INSERT INTO public.monthly_reminder_logs AS existing (
           monthly_record_id,
           user_id,
           reminder_type,
@@ -239,28 +239,28 @@ async function registerNewCandidates(candidates) {
         ON CONFLICT (monthly_record_id, reminder_type, due_date)
         DO UPDATE SET
           recipient_email = CASE
-            WHEN public.monthly_reminder_logs.status = 'cancelled'
-             AND public.monthly_reminder_logs.sent_at IS NULL
+            WHEN existing.status = 'cancelled'
+             AND existing.sent_at IS NULL
             THEN EXCLUDED.recipient_email
             ELSE public.monthly_reminder_logs.recipient_email
           END,
           status = CASE
-            WHEN public.monthly_reminder_logs.status = 'cancelled'
-             AND public.monthly_reminder_logs.sent_at IS NULL
+            WHEN existing.status = 'cancelled'
+             AND existing.sent_at IS NULL
             THEN 'pending'
-            ELSE public.monthly_reminder_logs.status
+            ELSE existing.status
           END,
           attempt_count = CASE
-            WHEN public.monthly_reminder_logs.status = 'cancelled'
-             AND public.monthly_reminder_logs.sent_at IS NULL
+            WHEN existing.status = 'cancelled'
+             AND existing.sent_at IS NULL
             THEN 0
-            ELSE public.monthly_reminder_logs.attempt_count
+            ELSE existing.attempt_count
           END,
           last_error = CASE
-            WHEN public.monthly_reminder_logs.status = 'cancelled'
-             AND public.monthly_reminder_logs.sent_at IS NULL
+            WHEN existing.status = 'cancelled'
+             AND existing.sent_at IS NULL
             THEN NULL
-            ELSE public.monthly_reminder_logs.last_error
+            ELSE existing.last_error
           END,
           updated_at = NOW();
       `,
