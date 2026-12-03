@@ -125,6 +125,17 @@ async function findNewReminderCandidates(today) {
         AND u.is_demo = FALSE
         AND mr.due_date = ANY($1::DATE[])
         AND (${contactSql}) IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.monthly_reminder_logs sent_log
+          WHERE sent_log.monthly_record_id = mr.id
+            AND sent_log.reminder_type = CASE
+              WHEN mr.due_date = $2::DATE THEN '7_days'
+              ELSE '1_day'
+            END
+            AND sent_log.due_date = mr.due_date
+            AND sent_log.status = 'sent'
+        )
       ORDER BY mr.user_id, recipient_email, mr.due_date, mr.student_name;
     `,
     [[sevenDaysDate, oneDayDate], sevenDaysDate],
@@ -275,7 +286,7 @@ async function findSendableReminders(today) {
         l.user_id,
         l.reminder_type,
         TO_CHAR(l.due_date, 'YYYY-MM-DD') AS due_date,
-        l.recipient_email,
+        (${contactSql}) AS recipient_email,
         mr.student_name,
         mr.amount::TEXT AS amount,
         rm.year AS reference_year,
@@ -298,8 +309,8 @@ async function findSendableReminders(today) {
         AND mr.due_date = l.due_date
         AND mr.is_paid = FALSE
         AND u.is_demo = FALSE
-        AND (${contactSql}) = l.recipient_email
-      ORDER BY l.user_id, l.recipient_email, l.due_date, mr.student_name;
+        AND (${contactSql}) IS NOT NULL
+      ORDER BY l.user_id, recipient_email, l.due_date, mr.student_name;
     `,
     [today, MAX_REMINDER_ATTEMPTS],
   );
