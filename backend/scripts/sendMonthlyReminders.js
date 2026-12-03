@@ -318,22 +318,36 @@ async function findSendableReminders(today) {
   return result.rows;
 }
 
-async function claimReminderLogs(records) {
+async function claimReminderLogs(records, today) {
   const logIds = records.map((record) => record.log_id);
+  const contactSql = getContactSql();
 
   const result = await pool.query(
     `
-      UPDATE public.monthly_reminder_logs
+      UPDATE public.monthly_reminder_logs l
       SET
         status = 'processing',
-        attempt_count = attempt_count + 1,
+        attempt_count = l.attempt_count + 1,
         updated_at = NOW()
-      WHERE id = ANY($1::BIGINT[])
-        AND status IN ('pending', 'failed')
-        AND attempt_count < $2
-      RETURNING id;
+      FROM public.monthly_records mr
+      INNER JOIN public.students s
+        ON s.id = mr.student_id
+       AND s.user_id = mr.user_id
+      INNER JOIN public.users u
+        ON u.id = mr.user_id
+      WHERE l.id = ANY($1::BIGINT[])
+        AND l.monthly_record_id = mr.id
+        AND l.user_id = mr.user_id
+        AND l.status IN ('pending', 'failed')
+        AND l.attempt_count < $2
+        AND l.due_date >= $3::DATE
+        AND mr.due_date = l.due_date
+        AND mr.is_paid = FALSE
+        AND u.is_demo = FALSE
+        AND (${contactSql}) = l.recipient_email
+      RETURNING l.id;
     `,
-    [logIds, MAX_REMINDER_ATTEMPTS],
+    [logIds, MAX_REMINDER_ATTEMPTS, today],
   );
 
   const claimedIds = new Set(result.rows.map((row) => String(row.id)));
@@ -441,7 +455,7 @@ async function run() {
     let sentReminders = 0;
 
     for (const group of groups) {
-      const claimedRecords = await claimReminderLogs(group.records);
+      const claimedRecords = await claimReminderLogs(group.records, today);
       if (claimedRecords.length === 0) continue;
 
       try {
