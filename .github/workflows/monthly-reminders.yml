@@ -1,0 +1,80 @@
+name: Monthly payment reminders
+
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview only or send real reminder emails"
+        required: true
+        type: choice
+        options:
+          - preview
+          - send
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monthly-payment-reminders
+  cancel-in-progress: false
+
+jobs:
+  monthly-reminders:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'schedule' && vars.MONTHLY_REMINDERS_ENABLED == 'true')
+      )
+    name: Process monthly reminders
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GMAIL_OAUTH_CLIENT_ID: ${{ (github.event_name == 'schedule' || inputs.mode == 'send') && secrets.GMAIL_OAUTH_CLIENT_ID || '' }}
+      GMAIL_OAUTH_CLIENT_SECRET: ${{ (github.event_name == 'schedule' || inputs.mode == 'send') && secrets.GMAIL_OAUTH_CLIENT_SECRET || '' }}
+      GMAIL_OAUTH_REFRESH_TOKEN: ${{ (github.event_name == 'schedule' || inputs.mode == 'send') && secrets.GMAIL_OAUTH_REFRESH_TOKEN || '' }}
+      REMINDER_MODE: ${{ github.event_name == 'schedule' && 'send' || inputs.mode || 'preview' }}
+      ENABLE_EMAIL_SENDING: ${{ (github.event_name == 'schedule' && vars.MONTHLY_REMINDERS_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'send') }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Validate required configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "::error::Required GitHub Secret is missing: DATABASE_URL"
+            exit 1
+          fi
+
+          if [[ "$REMINDER_MODE" == "send" ]]; then
+            for name in GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CLIENT_SECRET GMAIL_OAUTH_REFRESH_TOKEN; do
+              if [[ -z "${!name:-}" ]]; then
+                echo "::error::Required GitHub Secret is missing: $name"
+                exit 1
+              fi
+            done
+          fi
+
+      - name: Run reminder job
+        run: node scripts/sendMonthlyReminders.js
