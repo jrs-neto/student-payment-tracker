@@ -3,6 +3,10 @@ import pool from "../config/database.js";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_ATTEMPTS = 3;
 const STALE_PROCESSING_MINUTES = 15;
+const NEXT_DAILY_RETRY_SQL = `(
+  date_trunc('day', NOW() AT TIME ZONE 'America/Sao_Paulo')
+  + INTERVAL '1 day 9 hours'
+) AT TIME ZONE 'America/Sao_Paulo'`;
 
 const RECIPIENT_SQL = `
   CASE
@@ -194,6 +198,7 @@ async function getPreviewRows(client, today) {
       ON u.id = mr.user_id
     WHERE l.status IN ('pending', 'failed')
       AND l.attempt_count < $2
+      AND (l.reminder_type <> '1_day' OR l.attempt_count = 0)
       AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
       AND mr.due_date > $1::date
       AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
@@ -234,6 +239,7 @@ async function claimReminderRows(client, today) {
         ON u.id = mr.user_id
       WHERE l.status IN ('pending', 'failed')
         AND l.attempt_count < $2
+        AND (l.reminder_type <> '1_day' OR l.attempt_count = 0)
         AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
         AND mr.due_date > $1::date
         AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
@@ -309,7 +315,7 @@ async function markGroupFailed(logIds, error) {
       SET
         status = 'failed',
         next_attempt_at = CASE
-          WHEN attempt_count < $2 THEN NOW() + INTERVAL '1 hour'
+          WHEN attempt_count < $2 AND reminder_type = '7_days' THEN ${NEXT_DAILY_RETRY_SQL}
           ELSE NULL
         END,
         processing_started_at = NULL,
@@ -320,6 +326,83 @@ async function markGroupFailed(logIds, error) {
     `,
     [logIds, MAX_ATTEMPTS, message],
   );
+}
+
+async function refreshClaimedRows(logIds, today) {
+  const query = `
+    WITH current_rows AS MATERIALIZED (
+      SELECT
+        l.id,
+        l.user_id,
+        l.monthly_record_id,
+        l.reminder_type,
+        l.due_date,
+        ${RECIPIENT_SQL} AS recipient_email,
+        mr.student_name,
+        mr.amount::text AS amount,
+        rm.year AS reference_year,
+        rm.month AS reference_month
+      FROM monthly_reminder_logs l
+      JOIN monthly_records mr
+        ON mr.id = l.monthly_record_id
+       AND mr.user_id = l.user_id
+       AND mr.due_date = l.due_date
+       AND mr.is_paid = FALSE
+      JOIN students s
+        ON s.id = mr.student_id
+       AND s.user_id = mr.user_id
+      JOIN reference_months rm
+        ON rm.id = mr.reference_month_id
+       AND rm.user_id = mr.user_id
+      JOIN users u
+        ON u.id = mr.user_id
+      WHERE l.id = ANY($1::bigint[])
+        AND l.status = 'processing'
+        AND mr.due_date > $2::date
+        AND (l.reminder_type <> '7_days' OR mr.due_date > $2::date + 1)
+        AND u.is_demo = FALSE
+        AND ${RECIPIENT_SQL} IS NOT NULL
+    ),
+    cancelled AS (
+      UPDATE monthly_reminder_logs l
+      SET
+        status = 'cancelled',
+        next_attempt_at = NULL,
+        processing_started_at = NULL,
+        updated_at = NOW(),
+        last_error = 'Mensalidade alterada ou contato inválido antes do envio.'
+      WHERE l.id = ANY($1::bigint[])
+        AND l.status = 'processing'
+        AND NOT EXISTS (SELECT 1 FROM current_rows c WHERE c.id = l.id)
+      RETURNING l.id
+    ),
+    refreshed AS (
+      UPDATE monthly_reminder_logs l
+      SET recipient_email = c.recipient_email, updated_at = NOW()
+      FROM current_rows c
+      WHERE l.id = c.id
+        AND l.status = 'processing'
+      RETURNING l.id
+    )
+    SELECT
+      c.id AS log_id,
+      c.user_id,
+      c.monthly_record_id,
+      c.reminder_type,
+      c.due_date::text AS due_date,
+      c.recipient_email,
+      c.student_name,
+      c.amount,
+      c.reference_year,
+      c.reference_month
+    FROM current_rows c
+    JOIN refreshed r ON r.id = c.id
+    JOIN monthly_reminder_logs l ON l.id = c.id AND l.status = 'processing'
+    ORDER BY c.recipient_email, c.due_date, c.monthly_record_id;
+  `;
+
+  const result = await pool.query(query, [logIds, today]);
+  return result.rows;
 }
 
 export const monthlyReminderService = {
@@ -336,12 +419,12 @@ export const monthlyReminderService = {
     };
   },
 
-  async send({ sendEmail }) {
+  async send({ sendEmail, today: requestedToday }) {
     if (typeof sendEmail !== "function") {
       throw new TypeError("A função sendEmail é obrigatória.");
     }
 
-    const today = getSaoPauloDate();
+    const today = requestedToday || getSaoPauloDate();
     const client = await pool.connect();
     let rows = [];
 
@@ -376,6 +459,9 @@ export const monthlyReminderService = {
             AND NOT EXISTS (
               SELECT 1
               FROM monthly_records mr
+              JOIN students s
+                ON s.id = mr.student_id
+               AND s.user_id = mr.user_id
               JOIN users u ON u.id = mr.user_id
               WHERE mr.id = l.monthly_record_id
                 AND mr.user_id = l.user_id
@@ -384,6 +470,7 @@ export const monthlyReminderService = {
                 AND mr.due_date > $1::date
                 AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
                 AND u.is_demo = FALSE
+                AND ${RECIPIENT_SQL} IS NOT NULL
             );
         `,
         [today],
@@ -449,7 +536,10 @@ export const monthlyReminderService = {
       client.release();
     }
 
-    const groups = groupReminderRows(rows);
+    const currentRows = rows.length > 0
+      ? await refreshClaimedRows(rows.map((row) => row.log_id), today)
+      : [];
+    const groups = groupReminderRows(currentRows);
     let sentGroups = 0;
     let failedGroups = 0;
 
