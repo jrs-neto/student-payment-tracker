@@ -11,6 +11,7 @@ import {
 
 import AlunosPage from "./pages/AlunosPage";
 import MensalidadesPage from "./pages/MensalidadesPage";
+import ReceiptsPage from "./pages/ReceiptsPage";
 import AssistantPage from "./pages/AssistantPage";
 
 import LoginPage from "./components/LoginPage";
@@ -295,25 +296,32 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)]">
       <nav className="bg-white dark:bg-[#1B1428] border-b border-gray-200 dark:border-[#38264F] transition-colors">
-        <div className="max-w-6xl mx-auto px-6 flex justify-between items-center h-16">
-          <div className="flex items-center gap-2">
+        <div className="max-w-6xl mx-auto px-2 sm:px-6 flex justify-between items-center h-16">
+          <div className="flex min-w-0 items-center gap-2 overflow-x-auto">
             <button
               onClick={() => setActiveTab("alunos")}
-              className={getTabClass("alunos")}
+              className={`${getTabClass("alunos")} whitespace-nowrap`}
             >
               Alunos
             </button>
 
             <button
               onClick={() => setActiveTab("mensalidades")}
-              className={getTabClass("mensalidades")}
+              className={`${getTabClass("mensalidades")} whitespace-nowrap`}
             >
               Mensalidades
             </button>
 
             <button
+              onClick={() => setActiveTab("recibos")}
+              className={`${getTabClass("recibos")} whitespace-nowrap`}
+            >
+              Recibos
+            </button>
+
+            <button
               onClick={() => setActiveTab("assistente")}
-              className={getTabClass("assistente")}
+              className={`${getTabClass("assistente")} whitespace-nowrap`}
             >
               <Bot size={17} />
               Assistente IA
@@ -322,7 +330,7 @@ export default function App() {
             {!isDemo && (
               <button
                 onClick={() => setActiveTab("conta")}
-                className={getTabClass("conta")}
+                className={`${getTabClass("conta")} whitespace-nowrap`}
               >
                 <Settings size={17} />
                 Conta
@@ -373,6 +381,7 @@ export default function App() {
       <main>
         {activeTab === "alunos" && <AlunosPage demoMode={isDemo} />}
         {activeTab === "mensalidades" && <MensalidadesPage demoMode={isDemo} />}
+        {activeTab === "recibos" && <ReceiptsPage demoMode={isDemo} user={currentUser} />}
         {activeTab === "assistente" && <AssistantPage />}
         {activeTab === "conta" && !isDemo && (
           <AccountSettingsPage

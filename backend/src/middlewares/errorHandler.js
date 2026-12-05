@@ -1,3 +1,9 @@
+const SAFE_ERROR_CODES = new Set(["INVALID_PASSWORD", "AUTH_REQUIRED", "23505", "23503", "23514", "23502"]);
+
+function safeLogCode(value) {
+  return typeof value === "string" && SAFE_ERROR_CODES.has(value) ? value : undefined;
+}
+
 export const errorHandler = (err, req, res, next) => {
   // Tratamento específico para JSON inválido enviado pelo cliente
   if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
@@ -45,10 +51,15 @@ export const errorHandler = (err, req, res, next) => {
   }
 
   // Registra erros internos (5xx) no console para depuração, sem expor dados sensíveis
-  if (statusCode >= 500) {
-    console.error(`[ERRO INTERNO ${statusCode}] ${req.method} ${req.originalUrl || req.url}:`, {
-      message: err.message,
-      stack: err.stack,
+  if (statusCode >= 500 && err.logged !== true) {
+    console.error("Falha interna na requisicao:", {
+      requestId: req.requestId,
+      method: req.method,
+      path: typeof req.route?.path === "string" ? `${req.baseUrl || ""}${req.route.path}` : (req.baseUrl || "/"),
+      status: statusCode,
+      errorType: typeof err.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(err.name) ? err.name : "Error",
+      code: safeLogCode(err.code),
+      stage: typeof err.stage === "string" && /^[a-z_]{1,40}$/.test(err.stage) ? err.stage : undefined,
     });
   }
 
@@ -56,6 +67,7 @@ export const errorHandler = (err, req, res, next) => {
     error: {
       status: statusCode,
       message,
+      ...(req.requestId ? { requestId: req.requestId } : {}),
       ...(errorCode ? { code: errorCode } : {}),
     },
   });

@@ -12,7 +12,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import api from "../services/api";
+import api, { getApiErrorMessage } from "../services/api";
 
 export default function AssistantPage() {
   const [messages, setMessages] = useState([]);
@@ -187,12 +187,7 @@ export default function AssistantPage() {
           "Esta conversa expirou. Inicie uma nova conversa para continuar.",
         );
       } else {
-        setError(
-          requestError.response?.data?.error?.message ||
-          requestError.response?.data?.message ||
-          requestError.message ||
-          "Não foi possível enviar sua mensagem. Tente novamente.",
-        );
+        setError(await getApiErrorMessage(requestError));
       }
 
       setInput(message);

@@ -27,7 +27,7 @@ export const assistantController = {
         });
       }
 
-      const result = await assistantService.sendMessage(message.trim(), conversationId, req.user.id);
+      const result = await assistantService.sendMessage(message.trim(), conversationId, req.user.id, req.requestId);
 
       return res.status(200).json(result);
     } catch (error) {

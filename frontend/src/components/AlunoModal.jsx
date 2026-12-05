@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import api from '../services/api';
+import api, { getApiErrorMessage } from '../services/api';
 
 export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar, apiClient = api }) {
   const [name, setName] = useState('');
@@ -51,9 +51,7 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
       onSuccess(isEditing ? 'Aluno atualizado com sucesso!' : 'Aluno cadastrado com sucesso!');
       onClose();
     } catch (err) {
-      console.error('Erro ao salvar aluno:', err);
-      const backendMessage = err.response?.data?.error?.message || err.response?.data?.message;
-      setError(backendMessage || 'Não foi possível salvar o aluno. Verifique os dados preenchidos.');
+      setError(await getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }

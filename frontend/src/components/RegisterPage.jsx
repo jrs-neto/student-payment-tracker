@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import { UserPlus, LoaderCircle, AlertCircle } from "lucide-react";
 
 import { authService } from "../services/authService";
+import { getApiErrorMessage } from "../services/api";
 import GoogleSignInButton from "./GoogleSignInButton";
 
 export default function RegisterPage({
@@ -55,12 +56,7 @@ export default function RegisterPage({
 
       await onRegisterSuccess(result.user);
     } catch (err) {
-      const message =
-        err.response?.data?.error?.message ||
-        err.response?.data?.message ||
-        "Não foi possível criar sua conta. O e-mail pode já estar em uso.";
-
-      setError(message);
+      setError(await getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -77,22 +73,7 @@ export default function RegisterPage({
 
         await onRegisterSuccess(result.user);
       } catch (err) {
-        if (!err.response) {
-          setError(
-            "Não foi possível conectar ao servidor. Verifique sua conexão.",
-          );
-        } else if (err.response.status >= 500) {
-          setError(
-            "Ocorreu uma instabilidade no servidor. Tente novamente em instantes.",
-          );
-        } else {
-          const message =
-            err.response?.data?.error?.message ||
-            err.response?.data?.message ||
-            "Não foi possível criar sua conta com Google.";
-
-          setError(message);
-        }
+        setError(await getApiErrorMessage(err));
       } finally {
         setGoogleLoading(false);
       }

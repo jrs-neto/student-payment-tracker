@@ -68,3 +68,4 @@ api.interceptors.response.use(
 );
 
 export default api;
+export { normalizeApiError, getApiErrorMessage } from "./apiError";

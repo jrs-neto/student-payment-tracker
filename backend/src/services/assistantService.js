@@ -20,7 +20,7 @@ function validateUserId(userId) {
 // Cria o serviço com a função de resposta que será utilizada.
 export function createAssistantService(responseGenerator = requestAssistantResponse) {
   return {
-    async sendMessage(message, conversationId, userId) {
+    async sendMessage(message, conversationId, userId, requestId) {
       validateUserId(userId);
 
       if (typeof message !== "string" || !message.trim()) {
@@ -70,8 +70,8 @@ export function createAssistantService(responseGenerator = requestAssistantRespo
         const errorName = String(error?.name || "").toLowerCase();
 
         console.error("Erro ao processar mensagem do assistente com o provedor de IA:", {
-          name: error?.name || "Erro desconhecido",
-          message: error?.message || "Sem mensagem de erro",
+          ...(typeof requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ? { requestId } : {}),
+          errorType: typeof error?.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "Error",
           status: Number.isInteger(statusCode) ? statusCode : null,
         });
 
@@ -99,6 +99,7 @@ export function createAssistantService(responseGenerator = requestAssistantRespo
 
         serviceError.status = status;
         serviceError.isSafe = true;
+        serviceError.logged = true;
 
         throw serviceError;
       }
@@ -109,15 +110,15 @@ export function createAssistantService(responseGenerator = requestAssistantRespo
         addConversationMessage(conversation.conversationId, "assistant", response, userId);
       } catch (storeError) {
         console.error("Erro ao registrar mensagens no armazenamento da conversa:", {
-          conversationId: conversation.conversationId,
-          userId,
-          error: storeError?.message || storeError,
+          ...(typeof requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ? { requestId } : {}),
+          errorType: typeof storeError?.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(storeError.name) ? storeError.name : "Error",
         });
 
         const storageError = new Error("Erro interno ao atualizar o histórico da conversa.", {
           cause: storeError,
         });
         storageError.status = 500;
+        storageError.logged = true;
         throw storageError;
       }
 

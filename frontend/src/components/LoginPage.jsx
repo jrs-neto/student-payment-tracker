@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { authService } from "../services/authService";
+import { getApiErrorMessage } from "../services/api";
 import GoogleSignInButton from "./GoogleSignInButton";
 
 export default function LoginPage({
@@ -41,29 +42,7 @@ export default function LoginPage({
 
       await onLoginSuccess(result.user);
     } catch (err) {
-      if (!err.response) {
-        setError(
-          "Não foi possível conectar ao servidor. Verifique sua conexão.",
-        );
-      } else if (err.response.status >= 500) {
-        setError(
-          "Ocorreu uma instabilidade no servidor. Tente novamente em instantes.",
-        );
-      } else if (err.response.status === 401) {
-        const message =
-          err.response?.data?.error?.message ||
-          err.response?.data?.message ||
-          "E-mail ou senha incorretos.";
-
-        setError(message);
-      } else {
-        const message =
-          err.response?.data?.error?.message ||
-          err.response?.data?.message ||
-          "Não foi possível realizar o login. Verifique os dados informados.";
-
-        setError(message);
-      }
+      setError(await getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -79,10 +58,7 @@ export default function LoginPage({
 
       await onLoginSuccess();
     } catch (err) {
-      setError(
-        err.response?.data?.error?.message ||
-        "Não foi possível acessar a demonstração.",
-      );
+      setError(await getApiErrorMessage(err));
     } finally {
       setDemoLoading(false);
     }
@@ -99,22 +75,7 @@ export default function LoginPage({
 
         await onLoginSuccess(result.user);
       } catch (err) {
-        if (!err.response) {
-          setError(
-            "Não foi possível conectar ao servidor. Verifique sua conexão.",
-          );
-        } else if (err.response.status >= 500) {
-          setError(
-            "Ocorreu uma instabilidade no servidor. Tente novamente em instantes.",
-          );
-        } else {
-          const message =
-            err.response?.data?.error?.message ||
-            err.response?.data?.message ||
-            "Não foi possível entrar com sua conta Google.";
-
-          setError(message);
-        }
+        setError(await getApiErrorMessage(err));
       } finally {
         setGoogleLoading(false);
       }

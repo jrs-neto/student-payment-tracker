@@ -29,7 +29,7 @@ function loadGoogleScript() {
     script.addEventListener("load", resolve, { once: true });
     script.addEventListener(
       "error",
-      () => reject(new Error("Não foi possível carregar o Google Identity Services.")),
+      () => reject(new Error("Google Identity Services load failed.")),
       { once: true },
     );
 
@@ -57,13 +57,15 @@ export default function GoogleSignInButton({
     let mounted = true;
 
     async function initializeGoogle() {
-      try {
-        if (!clientId) {
-          throw new Error(
-            "A configuração do Google ainda não foi definida.",
-          );
-        }
+      if (!clientId) {
+        setLoading(false);
+        onError?.(
+          "O login com Google não está configurado. Entre em contato com o administrador.",
+        );
+        return;
+      }
 
+      try {
         await loadGoogleScript();
 
         if (!mounted || !buttonRef.current) return;
@@ -93,11 +95,13 @@ export default function GoogleSignInButton({
         });
 
         setLoading(false);
-      } catch (error) {
+      } catch {
         if (!mounted) return;
 
         setLoading(false);
-        onError?.(error.message || "Não foi possível carregar o login com Google.");
+        onError?.(
+          "Não foi possível disponibilizar o login com Google. Verifique sua conexão e tente novamente.",
+        );
       }
     }
 

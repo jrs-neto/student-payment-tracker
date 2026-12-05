@@ -9,7 +9,7 @@ import {
   ChevronDown,
   Users
 } from 'lucide-react';
-import api from '../services/api';
+import api, { getApiErrorMessage } from '../services/api';
 import AlunoModal from '../components/AlunoModal';
 import { getDemoApi } from '../services/demoDataApi';
 
@@ -31,8 +31,7 @@ export default function AlunosPage({ demoMode = false }) {
       const data = Array.isArray(response.data) ? response.data : [];
       setAlunos(data);
     } catch (err) {
-      console.error('Erro ao buscar alunos:', err);
-      setError('Não foi possível carregar a lista de alunos. Verifique se o backend está rodando.');
+      setError(await getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -62,9 +61,7 @@ export default function AlunosPage({ demoMode = false }) {
       fetchAlunos();
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err) {
-      console.error('Erro ao alterar status do aluno:', err);
-      const backendMessage = err.response?.data?.error?.message || err.response?.data?.message;
-      setError(backendMessage || 'Não foi possível alterar o status do aluno.');
+      setError(await getApiErrorMessage(err));
     }
   }
 
@@ -74,7 +71,7 @@ export default function AlunosPage({ demoMode = false }) {
       await dataApi.delete(`/students/${aluno.id}`);
       handleSuccessOperation('Aluno excluído com sucesso!');
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Não foi possível excluir o aluno.');
+      setError(await getApiErrorMessage(err));
     }
   }
 

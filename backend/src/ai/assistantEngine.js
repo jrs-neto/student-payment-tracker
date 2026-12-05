@@ -178,7 +178,9 @@ export async function runAssistant({ provider, prompt, history = [], toolDeclara
             result,
           };
         } catch (error) {
-          console.error(`Erro ao executar ferramenta ${call.name}:`, error);
+          console.error("Erro ao executar ferramenta do assistente:", {
+            errorType: typeof error?.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "Error",
+          });
 
           return {
             callId: call.id,
