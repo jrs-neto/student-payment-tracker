@@ -11,37 +11,7 @@ import {
 
 import GoogleSignInButton from "./GoogleSignInButton";
 import { authService } from "../services/authService";
-
-function getLinkErrorMessage(error) {
-  if (!error.response) {
-    return "Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.";
-  }
-
-  const status = error.response.status;
-  const message = error.response?.data?.error?.message || error.response?.data?.message;
-
-  if (status >= 500) {
-    return "Ocorreu uma instabilidade no servidor. Tente novamente em instantes.";
-  }
-
-  if (status === 401 && !message) {
-    return "Sua sessão pode ter expirado. Entre novamente para continuar.";
-  }
-
-  if (status === 403) {
-    return message || "Esta conta não pode vincular uma conta Google.";
-  }
-
-  if (status === 409) {
-    return message || "Não foi possível vincular esta conta Google. Confira o e-mail e o vínculo atual.";
-  }
-
-  if (status === 429) {
-    return message || "Muitas tentativas. Aguarde alguns minutos antes de tentar novamente.";
-  }
-
-  return message || "Não foi possível vincular a conta Google. Verifique os dados e tente novamente.";
-}
+import { getApiErrorMessage } from "../services/api";
 
 export default function AccountSettingsPage({ user, isDemo, onGoogleLinked }) {
   const [password, setPassword] = useState("");
@@ -85,7 +55,7 @@ export default function AccountSettingsPage({ user, isDemo, onGoogleLinked }) {
       setSuccess(result.message || "Conta Google vinculada com sucesso.");
     } catch (requestError) {
       clearPassword();
-      setError(getLinkErrorMessage(requestError));
+      setError(await getApiErrorMessage(requestError));
     } finally {
       linkingRef.current = false;
       setLinking(false);

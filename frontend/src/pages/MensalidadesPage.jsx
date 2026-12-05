@@ -18,7 +18,7 @@ import {
   ChevronUp,
   Search
 } from 'lucide-react';
-import api from '../services/api';
+import api, { getApiErrorMessage } from '../services/api';
 import { getDemoApi } from '../services/demoDataApi';
 
 const nomesMeses = {
@@ -182,8 +182,7 @@ export default function MensalidadesPage({ demoMode = false }) {
           setExpandedYear(String(mostRecent.year));
         }
       } catch (err) {
-        console.error('Erro ao buscar meses de referência:', err);
-        setErrorMonths('Não foi possível carregar os meses de referência. Verifique se o backend está rodando.');
+        setErrorMonths(await getApiErrorMessage(err));
       } finally {
         setLoadingMonths(false);
       }
@@ -214,8 +213,7 @@ export default function MensalidadesPage({ demoMode = false }) {
       }
     } catch (err) {
       if (checkIsMounted() && selectedMonthIdRef.current === monthId) {
-        console.error('Erro ao buscar registros do mês:', err);
-        setErrorRecords('Não foi possível carregar as mensalidades deste mês.');
+        setErrorRecords(await getApiErrorMessage(err));
         setRecords([]);
         setSummary({
           total_expected: 0,
@@ -262,8 +260,8 @@ export default function MensalidadesPage({ demoMode = false }) {
 
         setActiveStudents(sortedStudents);
       } catch (err) {
-        console.error('Erro ao buscar alunos:', err);
         setActiveStudents([]);
+        setFormError(await getApiErrorMessage(err));
       } finally {
         setLoadingStudents(false);
       }
@@ -345,17 +343,8 @@ export default function MensalidadesPage({ demoMode = false }) {
         }, 4000);
       }
     } catch (err) {
-      console.error('Erro ao salvar nova mensalidade:', err);
-      const status = err.response?.status;
-      const errorMessage = err.response?.data?.error?.message || err.response?.data?.message;
-
-      if (status === 409) {
-        setFormError('Este aluno já possui um registro neste mês de referência.');
-      } else if (errorMessage) {
-        setFormError(errorMessage);
-      } else {
-        setFormError('Não foi possível salvar a mensalidade. Verifique os dados e tente novamente.');
-      }
+      const errorMessage = await getApiErrorMessage(err);
+      setFormError(errorMessage);
     } finally {
       setIsSaving(false);
     }
@@ -417,8 +406,7 @@ export default function MensalidadesPage({ demoMode = false }) {
         }, 4000);
       }
     } catch (err) {
-      console.error('Erro ao atualizar mensalidade:', err);
-      const errorMessage = err.response?.data?.error?.message || err.response?.data?.message;
+      const errorMessage = await getApiErrorMessage(err);
       setEditFormError(errorMessage || 'Não foi possível atualizar a mensalidade. Verifique os dados e tente novamente.');
     } finally {
       setIsUpdatingRecord(false);
@@ -514,8 +502,7 @@ export default function MensalidadesPage({ demoMode = false }) {
         setActionMessage('Mês de referência criado e mensalidades copiadas com sucesso.');
         setTimeout(() => { setActionMessage(null); }, 4000);
       } catch (err) {
-        console.error('Erro ao copiar mês:', err);
-        const errorMessage = err.response?.data?.error?.message || err.response?.data?.message;
+        const errorMessage = await getApiErrorMessage(err);
         setNewMonthError(errorMessage || 'Não foi possível copiar o mês. Verifique os dados e tente novamente.');
       } finally {
         setIsCopying(false);
@@ -546,16 +533,8 @@ export default function MensalidadesPage({ demoMode = false }) {
         setActionMessage(`Competência de ${nomesMeses[tMonth]} de ${tYear} criada com sucesso.`);
         setTimeout(() => { setActionMessage(null); }, 4000);
       } catch (err) {
-        console.error('Erro ao criar competência:', err);
-        const status = err.response?.status;
-        const errorMessage = err.response?.data?.error?.message || err.response?.data?.message;
-        if (status === 409) {
-          setNewMonthError('Este mês de referência já existe.');
-        } else if (status === 400) {
-          setNewMonthError(errorMessage || 'Mês ou ano inválido.');
-        } else {
-          setNewMonthError(errorMessage || 'Não foi possível criar o mês de referência. Tente novamente.');
-        }
+        const normalizedError = await getApiErrorMessage(err);
+        setNewMonthError(normalizedError);
       } finally {
         setIsCreatingMonth(false);
       }
@@ -604,8 +583,7 @@ export default function MensalidadesPage({ demoMode = false }) {
         });
       }
     } catch (err) {
-      console.error('Erro ao excluir o mês de referência:', err);
-      const errorMessage = err.response?.data?.error?.message || err.response?.data?.message;
+      const errorMessage = await getApiErrorMessage(err);
       setActionError(errorMessage || 'Não foi possível excluir o mês de referência.');
     } finally {
       setIsDeletingMonth(false);
@@ -664,8 +642,7 @@ export default function MensalidadesPage({ demoMode = false }) {
       }
     } catch (err) {
       if (selectedMonthIdRef.current === monthIdAtStart) {
-        console.error('Erro ao atualizar status de pagamento:', err);
-        setActionError('Não foi possível atualizar o status de pagamento. Tente novamente.');
+        setActionError(await getApiErrorMessage(err));
       }
     } finally {
       setUpdatingRecordId(null);
@@ -698,8 +675,7 @@ export default function MensalidadesPage({ demoMode = false }) {
       }
     } catch (err) {
       if (selectedMonthIdRef.current === monthIdAtStart) {
-        console.error('Erro ao excluir mensalidade:', err);
-        setActionError('Não foi possível excluir a mensalidade. Tente novamente.');
+        setActionError(await getApiErrorMessage(err));
       }
     } finally {
       setUpdatingRecordId(null);

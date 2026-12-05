@@ -198,3 +198,96 @@ test("demo rejects invalid student email", async () => {
     /E-mail do aluno inválido/,
   );
 });
+
+test("demo receipts are created and listed in memory, and email and PDF actions stay simulated", async () => {
+  const sourceApi = fixtureApi();
+  const demoApi = createDemoApi(sourceApi);
+  await demoApi.patch("/months/records/100/payment", { is_paid: true });
+
+  const payload = {
+    monthly_record_id: 100,
+    amount_received: "100.00",
+    payer_name: "Ana Demo",
+    payer_document: null,
+    preposition: "à",
+    description: "Mensalidade de novembro",
+    issuer_name: "Conta Demo",
+    issuer_document: null,
+    issuer_phone: null,
+    city: "São Paulo",
+    payment_date: "2026-11-10",
+    payment_method: "Pix",
+    two_copies: false,
+    recipient_email: "a@example.test",
+  };
+
+  const created = await demoApi.post("/receipts", payload);
+  assert.equal(created.status, 201);
+  assert.equal(created.data.payer_name, payload.payer_name);
+  assert.equal((await demoApi.get("/receipts")).data.length, 1);
+  assert.equal(
+    (await demoApi.post(`/receipts/${created.data.id}/email`)).data.message,
+    "Envio de demonstração simulado; nenhum e-mail foi enviado.",
+  );
+  const pdf = await demoApi.get(`/receipts/${created.data.id}/pdf`, { responseType: "blob" });
+  assert.match(pdf.data.type, /text\/plain/);
+  assert.match(await pdf.data.text(), /simulação/i);
+  assert.equal(sourceApi.stats().writes, 0);
+
+  demoApi.reset();
+  assert.equal((await demoApi.get("/receipts")).data.length, 0);
+  const independent = await demoApi.post("/receipts", { ...payload, monthly_record_id: null });
+  assert.equal(independent.data.monthly_record_id, null);
+  assert.equal((await demoApi.get("/receipts")).data.length, 1);
+  assert.equal(sourceApi.stats().writes, 0);
+});
+
+test("demo receipt operations reject unpaid links and unknown routes without forwarding", async () => {
+  const sourceApi = fixtureApi();
+  const demoApi = createDemoApi(sourceApi);
+
+  await assert.rejects(demoApi.post("/receipts", { monthly_record_id: 100 }), /paga/i);
+  const readsBeforeUnknownRoute = sourceApi.stats().reads;
+  await assert.rejects(demoApi.get("/unknown-resource"), /não autorizada/i);
+  assert.equal(sourceApi.stats().reads, readsBeforeUnknownRoute);
+  assert.equal(sourceApi.stats().writes, 0);
+});
+
+test("demo receipt emission rejects invalid CPF and numeric or alphanumeric CNPJ documents", async () => {
+  const demoApi = createDemoApi(fixtureApi());
+  const basePayload = {
+    monthly_record_id: null,
+    amount_received: "25.00",
+    payer_name: "Pagador Demo",
+    payer_document: null,
+    preposition: "à",
+    description: "Pagamento independente",
+    issuer_name: "Emissor Demo",
+    issuer_document: null,
+    issuer_phone: null,
+    city: "São Paulo",
+    payment_date: "2026-12-05",
+    payment_method: "Pix",
+    two_copies: false,
+    recipient_email: null,
+  };
+
+  for (const document of ["529.982.247-24", "11.222.333/0001-82", "12.ABC.345/01DE-36"]) {
+    await assert.rejects(
+      demoApi.post("/receipts", { ...basePayload, payer_document: document }),
+      /CPF|CNPJ|documento/i,
+    );
+    await assert.rejects(
+      demoApi.post("/receipts", { ...basePayload, issuer_document: document }),
+      /CPF|CNPJ|documento/i,
+    );
+  }
+
+  const accepted = await demoApi.post("/receipts", {
+    ...basePayload,
+    payer_document: "12.abc.345/01de-35",
+    issuer_document: "   ",
+  });
+  assert.equal(accepted.data.payer_document, "12.ABC.345/01DE-35");
+  assert.equal(accepted.data.issuer_document, null);
+});

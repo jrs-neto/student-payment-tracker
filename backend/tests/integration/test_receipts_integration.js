@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import pool from "../../src/config/database.js";
+import { gmailService } from "../../src/services/gmailService.js";
+import { receiptDeliveryService } from "../../src/services/receiptDeliveryService.js";
+import { receiptService } from "../../src/services/receiptService.js";
+
+const EXPECTED_DATABASE = "student_payment_tracker_test";
+const runId = randomUUID();
+const createdUserIds = [];
+const createdStudentIds = [];
+const createdMonthIds = [];
+const createdRecordIds = [];
+
+const receiptInput = (overrides = {}) => ({
+  amount_received: "125.50",
+  payer_name: "Pagador de Integração",
+  payer_document: "529.982.247-25",
+  preposition: "à",
+  description: "mensalidade escolar de aluno de integração, competência atual",
+  issuer_name: "Emissor de Integração",
+  issuer_document: "11.222.333/0001-81",
+  issuer_phone: "+55 11 99999-0000",
+  city: "São Paulo",
+  payment_date: "2026-03-10",
+  payment_method: "Pix",
+  two_copies: false,
+  recipient_email: "pagador@example.test",
+  ...overrides,
+});
+
+async function assertAuthorizedDatabase() {
+  const { rows } = await pool.query(`
+    SELECT current_database() AS database,
+           inet_server_addr()::text AS server_address,
+           inet_server_port() AS server_port,
+           current_setting('neon.endpoint_id', true) AS endpoint_id,
+           current_setting('neon.branch_id', true) AS branch_id
+  `);
+  const identity = rows[0];
+  const address = (identity.server_address || "").split("/")[0];
+  assert.equal(identity.database, EXPECTED_DATABASE, "integração bloqueada fora do banco local autorizado");
+  assert.ok(["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address), "servidor PostgreSQL precisa ser local");
+  assert.equal(Number(identity.server_port), 5432, "porta PostgreSQL local inesperada");
+  assert.equal(identity.endpoint_id, null, "integração proibida contra endpoint Neon");
+  assert.equal(identity.branch_id, null, "integração proibida contra branch Neon");
+}
+
+async function createUser(label) {
+  const email = `receipt-it.${runId}.${label}@test.local`;
+  const { rows } = await pool.query(
+    `INSERT INTO public.users (name, email, password_hash, is_demo)
+     VALUES ($1, $2, NULL, FALSE) RETURNING id`,
+    [`Receipt integration ${label}`, email],
+  );
+  const userId = rows[0].id;
+  createdUserIds.push(userId);
+  return userId;
+}
+
+async function createMonthlyRecord(userId, { paid, label }) {
+  const suffix = `${runId}-${label}`;
+  const [{ rows: students }, { rows: months }] = await Promise.all([
+    pool.query(
+      `INSERT INTO public.students (name, user_id) VALUES ($1, $2) RETURNING id`,
+      [`Receipt student ${suffix}`, userId],
+    ),
+    pool.query(
+      `INSERT INTO public.reference_months (year, month, user_id)
+       VALUES (2026, 1, $1)
+       ON CONFLICT (user_id, year, month) DO NOTHING
+       RETURNING id`,
+      [userId],
+    ),
+  ]);
+  const studentId = students[0].id;
+  createdStudentIds.push(studentId);
+  let monthId = months[0]?.id;
+  if (!monthId) {
+    const existingMonth = await pool.query(
+      `SELECT id FROM public.reference_months WHERE user_id = $1 AND year = 2026 AND month = 1`,
+      [userId],
+    );
+    monthId = existingMonth.rows[0].id;
+  } else {
+    createdMonthIds.push(monthId);
+  }
+
+  const { rows } = await pool.query(
+    `INSERT INTO public.monthly_records
+       (student_id, reference_month_id, student_name, amount, due_date, is_paid, user_id)
+     VALUES ($1, $2, $3, 125.50, '2026-03-10', $4, $5)
+     RETURNING id`,
+    [studentId, monthId, `Receipt student ${suffix}`, paid, userId],
+  );
+  const recordId = rows[0].id;
+  createdRecordIds.push(recordId);
+  return recordId;
+}
+
+async function cleanup() {
+  if (!createdUserIds.length) return;
+  await pool.query("DELETE FROM public.receipts WHERE user_id = ANY($1::integer[])", [createdUserIds]);
+  await pool.query("DELETE FROM public.receipt_number_counters WHERE user_id = ANY($1::integer[])", [createdUserIds]);
+  await pool.query("DELETE FROM public.monthly_records WHERE user_id = ANY($1::integer[])", [createdUserIds]);
+  await pool.query("DELETE FROM public.reference_months WHERE id = ANY($1::integer[])", [createdMonthIds]);
+  await pool.query("DELETE FROM public.students WHERE id = ANY($1::integer[])", [createdStudentIds]);
+  await pool.query("DELETE FROM public.users WHERE id = ANY($1::integer[])", [createdUserIds]);
+}
+
+test("receiptService usa PostgreSQL local e verifica isolamento e concorrência", async (t) => {
+  try {
+    await assertAuthorizedDatabase();
+  } catch (error) {
+    if (error.code === "3D000" || error.code === "ECONNREFUSED" || error.code === "ENOTFOUND") throw error;
+    throw error;
+  }
+
+  const schemaCheck = await pool.query(`
+    SELECT to_regclass('public.receipts') AS receipts,
+           to_regclass('public.receipt_number_counters') AS counters,
+           to_regclass('public.uk_receipts_monthly_record') AS linked_receipt_index
+  `);
+  const schema = schemaCheck.rows[0];
+  if (!schema.receipts || !schema.counters || !schema.linked_receipt_index) {
+    t.skip("schema V9 ausente ou incompleto no banco local; não aplicar migration automaticamente");
+    return;
+  }
+
+  t.after(async () => {
+    await cleanup();
+    await pool.end();
+  });
+
+  const ownerId = await createUser("owner");
+  const otherOwnerId = await createUser("other");
+  const paidRecordId = await createMonthlyRecord(ownerId, { paid: true, label: "paid" });
+  const pendingRecordId = await createMonthlyRecord(ownerId, { paid: false, label: "pending" });
+  const otherOwnerRecordId = await createMonthlyRecord(otherOwnerId, { paid: true, label: "other" });
+
+  await t.test("emite recibo independente e mantém sequência por usuário", async () => {
+    const first = await receiptService.createReceipt(receiptInput(), ownerId);
+    const second = await receiptService.createReceipt(receiptInput({ amount_received: "80.00" }), ownerId);
+    assert.equal(Number(first.receipt_number), 1);
+    assert.equal(Number(second.receipt_number), 2);
+    assert.equal(first.monthly_record_id, null);
+  });
+
+  await t.test("emite uma única vez para mensalidade paga e mantém snapshot após exclusão", async () => {
+    const receipt = await receiptService.createReceipt(receiptInput({ monthly_record_id: paidRecordId }), ownerId);
+    assert.equal(Number(receipt.monthly_record_id), paidRecordId);
+    await assert.rejects(
+      receiptService.createReceipt(receiptInput({ monthly_record_id: paidRecordId }), ownerId),
+      (error) => error.status === 409,
+    );
+    await pool.query("DELETE FROM public.monthly_records WHERE id = $1", [paidRecordId]);
+    const historicalReceipt = await receiptService.getReceipt(String(receipt.id), ownerId);
+    assert.equal(historicalReceipt.monthly_record_id, null);
+    assert.equal(historicalReceipt.payer_name, "Pagador de Integração");
+  });
+
+  await t.test("rejeita mensalidade pendente ou de outro usuário", async () => {
+    await assert.rejects(
+      receiptService.createReceipt(receiptInput({ monthly_record_id: pendingRecordId }), ownerId),
+      (error) => error.status === 409,
+    );
+    await assert.rejects(
+      receiptService.createReceipt(receiptInput({ monthly_record_id: otherOwnerRecordId }), ownerId),
+      (error) => error.status === 404,
+    );
+  });
+
+  await t.test("serializa emissões simultâneas e impede dois recibos por mensalidade", async () => {
+    const [independentA, independentB] = await Promise.all([
+      receiptService.createReceipt(receiptInput(), ownerId),
+      receiptService.createReceipt(receiptInput(), ownerId),
+    ]);
+    assert.notEqual(independentA.receipt_number, independentB.receipt_number);
+
+    const secondPaidRecordId = await createMonthlyRecord(ownerId, { paid: true, label: "concurrent" });
+    const attempts = await Promise.allSettled([
+      receiptService.createReceipt(receiptInput({ monthly_record_id: secondPaidRecordId }), ownerId),
+      receiptService.createReceipt(receiptInput({ monthly_record_id: secondPaidRecordId }), ownerId),
+    ]);
+    assert.equal(attempts.filter((entry) => entry.status === "fulfilled").length, 1);
+    assert.equal(attempts.filter((entry) => entry.status === "rejected" && entry.reason.status === 409).length, 1);
+  });
+
+  await t.test("consulta e listagem não revelam recibos de outro usuário", async () => {
+    const ownReceipts = await receiptService.listReceipts(ownerId);
+    const otherOwnerReceipt = await receiptService.createReceipt(receiptInput(), otherOwnerId);
+    const otherReceipts = await receiptService.listReceipts(otherOwnerId);
+    assert.ok(ownReceipts.length > 0);
+    assert.equal(otherReceipts.length, 1);
+    assert.equal(Number(otherOwnerReceipt.receipt_number), 1);
+    await assert.rejects(
+      receiptService.getReceipt(String(ownReceipts[0].id), otherOwnerId),
+      (error) => error.status === 404,
+    );
+    await assert.rejects(
+      receiptService.getReceipt(String(otherOwnerReceipt.id), ownerId),
+      (error) => error.status === 404,
+    );
+  });
+
+  await t.test("gera e envia PDF do snapshot sem permitir acesso cruzado ou alterar o recibo", async () => {
+    const receipt = await receiptService.createReceipt(receiptInput(), ownerId);
+    const pdf = await receiptDeliveryService.getReceiptPdf(String(receipt.id), ownerId);
+    assert.equal(pdf.buffer.subarray(0, 5).toString("ascii"), "%PDF-");
+    assert.equal(pdf.filename, `recibo-${String(receipt.receipt_number).padStart(6, "0")}.pdf`);
+    await assert.rejects(
+      receiptDeliveryService.getReceiptPdf(String(receipt.id), otherOwnerId),
+      (error) => error.status === 404,
+    );
+
+    const originalSend = gmailService.sendGmailMessageWithAttachment;
+    const sentMessages = [];
+    gmailService.sendGmailMessageWithAttachment = async (message) => {
+      sentMessages.push(message);
+      return { messageId: "mock-gmail-message" };
+    };
+    let sendResult;
+    try {
+      sendResult = await receiptDeliveryService.emailReceipt(String(receipt.id), ownerId);
+      await assert.rejects(
+        receiptDeliveryService.emailReceipt(String(receipt.id), otherOwnerId),
+        (error) => error.status === 404,
+      );
+    } finally {
+      gmailService.sendGmailMessageWithAttachment = originalSend;
+    }
+
+    assert.equal(sentMessages.length, 1);
+    assert.equal(sentMessages[0].recipient, "pagador@example.test");
+    assert.equal(sentMessages[0].filename, pdf.filename);
+    assert.ok(sentMessages[0].attachment.subarray(0, 5).equals(Buffer.from("%PDF-")));
+    assert.equal(sendResult.messageId, "mock-gmail-message");
+    assert.deepEqual(await receiptService.getReceipt(String(receipt.id), ownerId), receipt);
+  });
+});
+
+test.after(async () => {
+  try { await pool.end(); } catch {}
+});

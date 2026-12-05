@@ -1,3 +1,5 @@
+import { normalizeBrazilianDocument, validateBrazilianDocument } from "./receiptValidation.js";
+
 const clone = (value) => structuredClone(value);
 
 function demoError(message, status = 400) {
@@ -48,6 +50,7 @@ function processStudentEmail(email) {
 export function createDemoApi(sourceApi) {
   let students = null;
   let months = null;
+  let receipts = [];
   const recordsByMonth = new Map();
 
   async function ensureStudents() {
@@ -123,10 +126,65 @@ export function createDemoApi(sourceApi) {
       };
     }
 
-    return sourceApi.get(path);
+    if (pathname === "/receipts") return { data: clone(receipts) };
+
+    const receiptMatch = pathname.match(/^\/receipts\/(\d+)(?:\/(pdf))?$/);
+    if (receiptMatch) {
+      const receipt = receipts.find((entry) => entry.id === Number(receiptMatch[1]));
+      if (!receipt) throw demoError("Recibo não encontrado.", 404);
+      if (receiptMatch[2] === "pdf") {
+        return {
+          data: new Blob(["SIMULAÇÃO — Documento sem validade fiscal.\n", JSON.stringify(receipt, null, 2)], {
+            type: "text/plain;charset=utf-8",
+          }),
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        };
+      }
+      return { data: clone(receipt) };
+    }
+
+    throw demoError("Ação de demonstração não autorizada.", 403);
   }
 
   async function post(path, payload = {}) {
+    if (path === "/receipts" || path === "/receipts/") {
+      if (!validateBrazilianDocument(payload.payer_document)) {
+        throw demoError("Documento do pagador deve ser um CPF ou CNPJ válido.");
+      }
+      if (!validateBrazilianDocument(payload.issuer_document)) {
+        throw demoError("Documento do emissor deve ser um CPF ou CNPJ válido.");
+      }
+      if (payload.monthly_record_id != null) {
+        const record = await findRecord(Number(payload.monthly_record_id));
+        if (!record) throw demoError("Mensalidade não encontrada.", 404);
+        if (record.is_paid !== true) throw demoError("A mensalidade vinculada ainda não está paga.", 400);
+        if (receipts.some((receipt) => Number(receipt.monthly_record_id) === Number(record.id))) {
+          throw demoError("Já existe um recibo para esta mensalidade.", 409);
+        }
+      }
+
+      const id = Math.max(0, ...receipts.map((entry) => Number(entry.id) || 0)) + 1;
+      const receipt = {
+        id,
+        receipt_number: `DEMO-${String(id).padStart(6, "0")}`,
+        ...clone(payload),
+        payer_document: normalizeBrazilianDocument(payload.payer_document),
+        issuer_document: normalizeBrazilianDocument(payload.issuer_document),
+        monthly_record_id: payload.monthly_record_id ?? null,
+        created_at: new Date().toISOString(),
+      };
+      receipts = [receipt, ...receipts];
+      return { data: clone(receipt), status: 201 };
+    }
+
+    const receiptEmailMatch = path.match(/^\/receipts\/(\d+)\/email$/);
+    if (receiptEmailMatch) {
+      const receipt = receipts.find((entry) => entry.id === Number(receiptEmailMatch[1]));
+      if (!receipt) throw demoError("Recibo não encontrado.", 404);
+      if (!receipt.recipient_email) throw demoError("Este recibo não possui e-mail de destinatário.", 422);
+      return { data: { message: "Envio de demonstração simulado; nenhum e-mail foi enviado." } };
+    }
+
     const studentCollection = path === "/students" || path === "/students/";
 
     if (studentCollection) {
@@ -462,6 +520,7 @@ export function createDemoApi(sourceApi) {
     reset() {
       students = null;
       months = null;
+      receipts = [];
       recordsByMonth.clear();
     },
   };

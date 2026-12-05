@@ -7,11 +7,15 @@ import authRoutes from "./routes/authRoutes.js";
 import studentRoutes from "./routes/studentRoutes.js";
 import monthlyRoutes from "./routes/monthlyRoutes.js";
 import assistantRoutes from "./routes/assistantRoutes.js";
+import receiptRoutes from "./routes/receiptRoutes.js";
 
 import { notFoundHandler } from "./middlewares/notFoundHandler.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
+import { requestIdMiddleware } from "./middlewares/requestId.js";
 
 const app = express();
+
+app.use(requestIdMiddleware);
 
 app.set("trust proxy", 1);
 
@@ -53,6 +57,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/students", studentRoutes);
 app.use("/api", monthlyRoutes);
 app.use("/api/assistant", assistantRoutes);
+app.use("/api/receipts", receiptRoutes);
 
 // Tratamento de erros
 app.use(notFoundHandler);
