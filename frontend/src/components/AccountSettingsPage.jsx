@@ -99,10 +99,6 @@ export default function AccountSettingsPage({ user, isDemo, onGoogleLinked }) {
               <dd className="mt-1 font-medium text-gray-900 dark:text-gray-100">{user?.name || "—"}</dd>
             </div>
             <div>
-              <dt className="text-gray-500 dark:text-gray-400">E-mail</dt>
-              <dd className="mt-1 break-all font-medium text-gray-900 dark:text-gray-100">{user?.email || "—"}</dd>
-            </div>
-            <div>
               <dt className="text-gray-500 dark:text-gray-400">Tipo de conta</dt>
               <dd className="mt-1 font-medium text-gray-900 dark:text-gray-100">
                 {demoAccount ? "Demonstração" : "Conta pessoal"}

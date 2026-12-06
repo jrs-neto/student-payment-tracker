@@ -8,6 +8,7 @@ import studentRoutes from "./routes/studentRoutes.js";
 import monthlyRoutes from "./routes/monthlyRoutes.js";
 import assistantRoutes from "./routes/assistantRoutes.js";
 import receiptRoutes from "./routes/receiptRoutes.js";
+import userProfileRoutes from "./routes/userProfileRoutes.js";
 
 import { notFoundHandler } from "./middlewares/notFoundHandler.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
@@ -58,6 +59,7 @@ app.use("/api/students", studentRoutes);
 app.use("/api", monthlyRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/receipts", receiptRoutes);
+app.use("/api/profile", userProfileRoutes);
 
 // Tratamento de erros
 app.use(notFoundHandler);
