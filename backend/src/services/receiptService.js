@@ -88,7 +88,7 @@ function normalizeOptionalText(value, fieldName, maxLength) {
   return normalized || null;
 }
 
-function validateDocument(value, fieldName) {
+export function validateBrazilianDocument(value, fieldName) {
   const original = normalizeOptionalText(value, fieldName, 18);
   if (original === null) return null;
   if (!/^[A-Za-z0-9.\-/\s]+$/.test(original)) throw createError(`${fieldName} inválido.`, 400);
@@ -187,11 +187,11 @@ function normalizeReceipt(body) {
     monthly_record_id: monthlyRecordId,
     amount_received: normalizeAmount(body.amount_received),
     payer_name: requiredText(body.payer_name, "Nome do pagador", 150),
-    payer_document: validateDocument(body.payer_document, "Documento do pagador"),
+    payer_document: validateBrazilianDocument(body.payer_document, "Documento do pagador"),
     preposition: body.preposition,
     description: requiredText(body.description, "Descrição", 10000),
     issuer_name: requiredText(body.issuer_name, "Nome do emissor", 150),
-    issuer_document: validateDocument(body.issuer_document, "Documento do emissor"),
+    issuer_document: validateBrazilianDocument(body.issuer_document, "Documento do emissor"),
     issuer_phone: phone,
     city: requiredText(body.city, "Cidade", 150),
     payment_date: body.payment_date,

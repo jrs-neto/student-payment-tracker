@@ -291,3 +291,28 @@ test("demo receipt emission rejects invalid CPF and numeric or alphanumeric CNPJ
   assert.equal(accepted.data.payer_document, "12.ABC.345/01DE-35");
   assert.equal(accepted.data.issuer_document, null);
 });
+
+test("demo profile and avatar remain in memory and reset without forwarding writes", async () => {
+  const sourceApi = fixtureApi();
+  const demoApi = createDemoApi(sourceApi);
+  const initialProfile = (await demoApi.get("/profile")).data;
+
+  const updated = await demoApi.patch("/profile", {
+    professional_name: "Professora de Demonstração",
+    tax_document: null,
+    phone: null,
+    city: "Recife",
+  });
+  assert.equal(updated.data.city, "Recife");
+
+  const image = new Blob(["demo image"], { type: "image/png" });
+  const savedAvatar = await demoApi.put("/profile/avatar", image);
+  assert.equal(savedAvatar.data.has_avatar, true);
+  assert.equal((await demoApi.get("/profile/avatar")).data.type, "image/png");
+  await demoApi.delete("/profile/avatar");
+  assert.equal((await demoApi.get("/profile")).data.has_avatar, false);
+
+  demoApi.reset();
+  assert.deepEqual((await demoApi.get("/profile")).data, initialProfile);
+  assert.equal(sourceApi.stats().writes, 0);
+});

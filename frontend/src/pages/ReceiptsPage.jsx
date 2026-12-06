@@ -5,6 +5,7 @@ import { getDemoApi } from "../services/demoDataApi";
 import { validateBrazilianDocument } from "../services/receiptValidation";
 import { groupReceiptHistoryByIssueMonth, loadReceiptHistory, loadReceiptMonths, mergeReceiptHistory } from "../services/receiptPageData";
 import { createInitialReceiptPageUiState, receiptPageUiReducer } from "../services/receiptPageState";
+import { mergeIssuerProfileValues } from "../services/userDisplay";
 
 const PREPOSITIONS = ["à", "a", "às", "ao", "aos"];
 const PAYMENT_METHODS = [
@@ -49,7 +50,7 @@ const emptyForm = () => ({
   recipient_email: "",
 });
 
-export default function ReceiptsPage({ demoMode = false, user = null }) {
+export default function ReceiptsPage({ demoMode = false, user = null, profile = null }) {
   const dataApi = demoMode ? getDemoApi(api) : api;
   const [months, setMonths] = useState([]);
   const [records, setRecords] = useState([]);
@@ -72,6 +73,7 @@ export default function ReceiptsPage({ demoMode = false, user = null }) {
   const [historyRetry, setHistoryRetry] = useState(0);
   const [preview, setPreview] = useState(null);
   const previewFrame = useRef(null);
+  const editedIssuerFields = useRef(new Set());
 
   const paidRecords = useMemo(() => records.filter((record) => record.is_paid === true), [records]);
   const historyGroups = useMemo(() => groupReceiptHistoryByIssueMonth(history), [history]);
@@ -94,9 +96,12 @@ export default function ReceiptsPage({ demoMode = false, user = null }) {
       .finally(() => {
         if (active) setLoadingMonths(false);
       });
-    setForm((current) => ({ ...current, issuer_name: user?.name || "" }));
     return () => { active = false; };
   }, [dataApi, user?.name, monthsRetry]);
+
+  useEffect(() => {
+    setForm((current) => mergeIssuerProfileValues(current, profile, user?.name, editedIssuerFields.current));
+  }, [profile, user?.name]);
 
   useEffect(() => {
     let active = true;
@@ -166,6 +171,7 @@ export default function ReceiptsPage({ demoMode = false, user = null }) {
 
   function updateField(event) {
     const { name, value, type, checked } = event.target;
+    editedIssuerFields.current.add(name);
     setForm((current) => ({ ...current, [name]: type === "checkbox" ? checked : value }));
   }
 
@@ -222,7 +228,8 @@ export default function ReceiptsPage({ demoMode = false, user = null }) {
       dispatchUi({ type: "select-linked" });
       setSelectedRecordId("");
       setSelectedMonthId("");
-      setForm({ ...emptyForm(), issuer_name: user?.name || "" });
+      editedIssuerFields.current.clear();
+      setForm(mergeIssuerProfileValues(emptyForm(), profile, user?.name, editedIssuerFields.current));
     } catch (submitError) {
       setError(await getApiErrorMessage(submitError));
     } finally {

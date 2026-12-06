@@ -51,6 +51,16 @@ export function createDemoApi(sourceApi) {
   let students = null;
   let months = null;
   let receipts = [];
+  let profile = {
+    professional_name: "Professora Demonstração",
+    tax_document: null,
+    phone: null,
+    city: null,
+    has_avatar: false,
+    avatar_url: null,
+    avatar_updated_at: null,
+  };
+  let demoAvatar = null;
   const recordsByMonth = new Map();
 
   async function ensureStudents() {
@@ -86,6 +96,12 @@ export function createDemoApi(sourceApi) {
 
   async function get(path) {
     const [pathname, queryString = ""] = path.split("?");
+
+    if (pathname === "/profile") return { data: clone(profile) };
+    if (pathname === "/profile/avatar") {
+      if (!demoAvatar) throw demoError("Foto de perfil não encontrada.", 404);
+      return { data: new Blob([demoAvatar], { type: demoAvatar.type }) };
+    }
 
     if (pathname === "/students") {
       let result = await ensureStudents();
@@ -358,6 +374,15 @@ export function createDemoApi(sourceApi) {
   }
 
   async function put(path, payload = {}) {
+    if (path === "/profile/avatar") {
+      if (!(typeof Blob !== "undefined" && payload instanceof Blob)) throw demoError("Envie um arquivo de imagem válido.");
+      if (!new Set(["image/jpeg", "image/png", "image/webp"]).has(payload.type)) throw demoError("Escolha uma imagem JPEG, PNG ou WebP.");
+      if (payload.size > 2 * 1024 * 1024) throw demoError("A foto deve ter no máximo 2 MB.", 413);
+      demoAvatar = new Blob([payload], { type: payload.type });
+      profile = { ...profile, has_avatar: true, avatar_url: "/api/profile/avatar", avatar_updated_at: new Date().toISOString() };
+      return { data: clone(profile) };
+    }
+
     const studentMatch = path.match(/^\/students\/(\d+)$/);
 
     if (studentMatch) {
@@ -403,6 +428,15 @@ export function createDemoApi(sourceApi) {
   }
 
   async function patch(path, payload = {}) {
+    if (path === "/profile") {
+      const allowedKeys = new Set(["professional_name", "tax_document", "phone", "city"]);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).some((key) => !allowedKeys.has(key))) {
+        throw demoError("Dados de perfil inválidos.", 400);
+      }
+      profile = { ...profile, ...clone(payload) };
+      return { data: clone(profile) };
+    }
+
     const studentMatch = path.match(/^\/students\/(\d+)\/status$/);
 
     if (studentMatch) {
@@ -443,6 +477,12 @@ export function createDemoApi(sourceApi) {
   }
 
   async function remove(path) {
+    if (path === "/profile/avatar") {
+      demoAvatar = null;
+      profile = { ...profile, has_avatar: false, avatar_url: null, avatar_updated_at: null };
+      return { data: null };
+    }
+
     const studentMatch = path.match(/^\/students\/(\d+)$/);
 
     if (studentMatch) {
@@ -521,6 +561,16 @@ export function createDemoApi(sourceApi) {
       students = null;
       months = null;
       receipts = [];
+      profile = {
+        professional_name: "Professora Demonstração",
+        tax_document: null,
+        phone: null,
+        city: null,
+        has_avatar: false,
+        avatar_url: null,
+        avatar_updated_at: null,
+      };
+      demoAvatar = null;
       recordsByMonth.clear();
     },
   };

@@ -1,12 +1,10 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Sun,
   Moon,
   Bot,
-  LogOut,
   LoaderCircle,
   AlertCircle,
-  Settings,
 } from "lucide-react";
 
 import AlunosPage from "./pages/AlunosPage";
@@ -17,14 +15,23 @@ import AssistantPage from "./pages/AssistantPage";
 import LoginPage from "./components/LoginPage";
 import RegisterPage from "./components/RegisterPage";
 import AccountSettingsPage from "./components/AccountSettingsPage";
+import UserMenu from "./components/UserMenu";
+import UserProfilePage from "./pages/UserProfilePage";
 
 import { authService } from "./services/authService";
-import { resetDemoData } from "./services/demoDataApi";
+import { getDemoApi, resetDemoData } from "./services/demoDataApi";
+import api, { getApiErrorMessage } from "./services/api";
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isDemo, setIsDemo] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
+  const [professionalProfile, setProfessionalProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const profileRequestSequence = useRef(0);
+  const activeUserId = useRef(null);
+  activeUserId.current = currentUser?.id ?? null;
   const [verifying, setVerifying] = useState(true);
   const [verificationError, setVerificationError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
@@ -68,6 +75,7 @@ export default function App() {
           setVerifying(false);
           setVerificationError(false);
           setCurrentUser(null);
+          setProfessionalProfile(null);
         }
 
         return;
@@ -92,6 +100,7 @@ export default function App() {
           setIsAuthenticated(false);
           setIsDemo(false);
           setCurrentUser(null);
+          setProfessionalProfile(null);
           setAuthView("login");
           setActiveTab("alunos");
           setVerificationError(false);
@@ -122,6 +131,7 @@ export default function App() {
       setIsAuthenticated(false);
       setIsDemo(false);
       setCurrentUser(null);
+      setProfessionalProfile(null);
       setAuthView("login");
       setActiveTab("alunos");
     }
@@ -139,6 +149,45 @@ export default function App() {
     );
   };
 
+  const loadProfessionalProfile = useCallback(async () => {
+    const requestSequence = ++profileRequestSequence.current;
+    if (!isAuthenticated || !currentUser?.id) {
+      setProfessionalProfile(null);
+      setProfileLoading(false);
+      setProfileError("");
+      return;
+    }
+
+    setProfileLoading(true);
+    setProfileError("");
+    try {
+      const profileApi = isDemo ? getDemoApi(api) : api;
+      const response = await profileApi.get("/profile");
+      if (requestSequence === profileRequestSequence.current && activeUserId.current === currentUser.id) {
+        setProfessionalProfile(response.data);
+      }
+    } catch (requestError) {
+      if (requestSequence === profileRequestSequence.current && activeUserId.current === currentUser.id) {
+        setProfessionalProfile(null);
+        setProfileError(await getApiErrorMessage(requestError));
+      }
+    } finally {
+      if (requestSequence === profileRequestSequence.current && activeUserId.current === currentUser.id) {
+        setProfileLoading(false);
+      }
+    }
+  }, [currentUser?.id, isAuthenticated, isDemo]);
+
+  useEffect(() => {
+    loadProfessionalProfile();
+  }, [loadProfessionalProfile]);
+
+  const handleProfileUpdated = useCallback((profile) => {
+    if (activeUserId.current !== currentUser?.id) return;
+    setProfessionalProfile(profile);
+    setProfileError("");
+  }, [currentUser?.id]);
+
   const handleLoginSuccess = async () => {
     const session = await authService.getMe();
     if (session.user?.isDemo !== true) resetDemoData();
@@ -146,6 +195,7 @@ export default function App() {
     setAuthView("login");
     setIsDemo(session.user?.isDemo === true);
     setCurrentUser(session.user ?? null);
+    setProfessionalProfile(null);
     setActiveTab("alunos");
     setIsAuthenticated(true);
   };
@@ -165,6 +215,7 @@ export default function App() {
       setActiveTab("alunos");
       setIsDemo(session.user?.isDemo === true);
       setCurrentUser(session.user ?? null);
+      setProfessionalProfile(null);
       setIsAuthenticated(true);
     } catch (err) {
       const status = err.response?.status;
@@ -174,6 +225,7 @@ export default function App() {
         setIsAuthenticated(false);
         setIsDemo(false);
         setCurrentUser(null);
+        setProfessionalProfile(null);
         setAuthView("login");
         setActiveTab("alunos");
         setVerificationError(false);
@@ -183,6 +235,7 @@ export default function App() {
         setIsAuthenticated(false);
         setIsDemo(false);
         setCurrentUser(null);
+        setProfessionalProfile(null);
         setVerificationError(true);
       }
     } finally {
@@ -196,6 +249,7 @@ export default function App() {
     setIsAuthenticated(false);
     setIsDemo(false);
     setCurrentUser(null);
+    setProfessionalProfile(null);
     setAuthView("login");
     setActiveTab("alunos");
   };
@@ -327,15 +381,6 @@ export default function App() {
               Assistente IA
             </button>
 
-            {!isDemo && (
-              <button
-                onClick={() => setActiveTab("conta")}
-                className={`${getTabClass("conta")} whitespace-nowrap`}
-              >
-                <Settings size={17} />
-                Conta
-              </button>
-            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -360,14 +405,13 @@ export default function App() {
               )}
             </button>
 
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/50 border border-red-200 dark:border-red-900 transition cursor-pointer"
-              title="Encerrar sessão"
-            >
-              <LogOut size={16} />
-              <span className="hidden sm:inline">Sair</span>
-            </button>
+            <UserMenu
+              user={currentUser}
+              profile={professionalProfile}
+              demoMode={isDemo}
+              onNavigate={setActiveTab}
+              onLogout={handleLogout}
+            />
           </div>
         </div>
       </nav>
@@ -381,9 +425,20 @@ export default function App() {
       <main>
         {activeTab === "alunos" && <AlunosPage demoMode={isDemo} />}
         {activeTab === "mensalidades" && <MensalidadesPage demoMode={isDemo} />}
-        {activeTab === "recibos" && <ReceiptsPage demoMode={isDemo} user={currentUser} />}
+        {activeTab === "recibos" && <ReceiptsPage demoMode={isDemo} user={currentUser} profile={professionalProfile} />}
         {activeTab === "assistente" && <AssistantPage />}
-        {activeTab === "conta" && !isDemo && (
+        {activeTab === "perfil" && (
+          <UserProfilePage
+            user={currentUser}
+            profile={professionalProfile}
+            profileLoading={profileLoading}
+            profileError={profileError}
+            demoMode={isDemo}
+            onProfileUpdated={handleProfileUpdated}
+            onRetry={loadProfessionalProfile}
+          />
+        )}
+        {activeTab === "conta" && (
           <AccountSettingsPage
             user={currentUser}
             isDemo={isDemo}
