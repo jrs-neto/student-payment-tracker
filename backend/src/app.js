@@ -9,6 +9,7 @@ import monthlyRoutes from "./routes/monthlyRoutes.js";
 import assistantRoutes from "./routes/assistantRoutes.js";
 import receiptRoutes from "./routes/receiptRoutes.js";
 import userProfileRoutes from "./routes/userProfileRoutes.js";
+import gmailOAuthCallbackRoutes from "./routes/gmailOAuthCallbackRoutes.js";
 
 import { notFoundHandler } from "./middlewares/notFoundHandler.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
@@ -53,6 +54,9 @@ app.get("/", (req, res) => {
 
 // Rotas de autenticação
 app.use("/api/auth", authRoutes);
+
+// Callback público do OAuth Gmail
+app.use("/api/profile/gmail", gmailOAuthCallbackRoutes);
 
 // Rotas da aplicação
 app.use("/api/students", studentRoutes);

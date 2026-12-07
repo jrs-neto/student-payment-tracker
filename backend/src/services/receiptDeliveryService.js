@@ -38,6 +38,7 @@ export const receiptDeliveryService = {
       attachment: buffer,
       filename,
       requestId,
+      userId,
     });
 
     return {
