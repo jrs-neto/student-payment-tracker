@@ -39,21 +39,33 @@ test("2. Idempotência em chamadas repetidas de listMonths", async () => {
   const originalFindAll = monthlyModel.findAllMonths;
 
   let ensureCount = 0;
+
+  const expectedYear = 2026;
+  const expectedMonth = 11;
+
   monthlyModel.ensureMonthExists = async (year, month, userId) => {
     ensureCount += 1;
-    // Em chamadas subsequentes, o banco com ON CONFLICT DO NOTHING retornaria null (já existe)
+
+    // Em chamadas subsequentes, o banco com ON CONFLICT DO NOTHING retornaria null.
     return ensureCount === 1 ? { id: 10, year, month, user_id: userId } : null;
   };
 
-  monthlyModel.findAllMonths = async (userId) => {
-    return [{ id: 10, year: 2026, month: 11, created_at: new Date() }];
-  };
+  monthlyModel.findAllMonths = async (userId) => [
+    {
+      id: 10,
+      year: expectedYear,
+      month: expectedMonth,
+      user_id: userId,
+      created_at: new Date(`${expectedYear}-${String(expectedMonth).padStart(2, "0")}-01T12:00:00.000Z`),
+    },
+  ];
 
   try {
     const call1 = await monthlyService.listMonths(42, { isDemo: false });
     const call2 = await monthlyService.listMonths(42, { isDemo: false });
 
-    assert.equal(ensureCount, 2, "ensureMonthExists deve ser chamado com ON CONFLICT");
+    assert.equal(ensureCount, 2, "ensureMonthExists deve ser chamado nas duas execuções");
+
     assert.deepEqual(call1, call2, "O resultado de ambas as chamadas deve ser idêntico");
   } finally {
     monthlyModel.ensureMonthExists = originalEnsure;
@@ -103,7 +115,10 @@ test("4. Listagem sem alteração no banco para conta demo (isDemo: true)", asyn
   };
 
   monthlyModel.findAllMonths = async (userId) => {
-    return [{ id: 1, year: 2026, month: 10 }, { id: 2, year: 2026, month: 11 }];
+    return [
+      { id: 1, year: 2026, month: 10 },
+      { id: 2, year: 2026, month: 11 },
+    ];
   };
 
   try {
@@ -143,7 +158,7 @@ test("6. Rejeição de ano inválido na criação manual", async () => {
     await assert.rejects(
       monthlyService.createMonth({ year, month: 5 }, 1),
       (err) => err.status === 400 && err.message.includes("year"),
-      `Deveria rejeitar ano inválido: ${year}`
+      `Deveria rejeitar ano inválido: ${year}`,
     );
   }
 });
@@ -155,7 +170,7 @@ test("7. Rejeição de mês inválido na criação manual", async () => {
     await assert.rejects(
       monthlyService.createMonth({ year: 2026, month }, 1),
       (err) => err.status === 400 && err.message.includes("month"),
-      `Deveria rejeitar mês inválido: ${month}`
+      `Deveria rejeitar mês inválido: ${month}`,
     );
   }
 });
@@ -173,7 +188,7 @@ test("8. Retorno HTTP 409 para competência duplicada (uk_user_year_month)", asy
   try {
     await assert.rejects(
       monthlyService.createMonth({ year: 2026, month: 1 }, 1),
-      (err) => err.status === 409 && err.message === "Este mês de referência já existe."
+      (err) => err.status === 409 && err.message === "Este mês de referência já existe.",
     );
   } finally {
     monthlyModel.createMonth = originalCreate;
@@ -207,10 +222,7 @@ test("9. Isolamento entre usuários: dois usuários podem criar a mesma competê
     assert.equal(user1Month.year, user2Month.year);
 
     // Duplicata para o mesmo usuário deve ser rejeitada com 409
-    await assert.rejects(
-      monthlyService.createMonth({ year: 2026, month: 3 }, 101),
-      (err) => err.status === 409
-    );
+    await assert.rejects(monthlyService.createMonth({ year: 2026, month: 3 }, 101), (err) => err.status === 409);
   } finally {
     monthlyModel.createMonth = originalCreate;
   }
@@ -242,12 +254,12 @@ test("10. Bloqueio da criação manual para conta demo (readOnlyDemoMiddleware)"
 
   // Confirma que a rota POST /months possui o readOnlyDemoMiddleware na stack
   const postMonthsLayer = monthlyRoutes.stack.find(
-    (layer) => layer.route && layer.route.path === "/months" && layer.route.methods.post
+    (layer) => layer.route && layer.route.path === "/months" && layer.route.methods.post,
   );
   assert.ok(postMonthsLayer, "Rota POST /months deve existir em monthlyRoutes");
   assert.ok(
     postMonthsLayer.route.stack.some((h) => h.handle === readOnlyDemoMiddleware),
-    "POST /months deve utilizar readOnlyDemoMiddleware"
+    "POST /months deve utilizar readOnlyDemoMiddleware",
   );
 });
 
@@ -278,8 +290,5 @@ test("11. Garantia de que a criação manual não gera registros de mensalidades
 });
 
 test.after(async () => {
-  try {
-    await pool.end();
-  } catch {}
-  setTimeout(() => process.exit(0), 50);
+  await pool.end();
 });

@@ -10,6 +10,7 @@ import assistantRoutes from "./routes/assistantRoutes.js";
 import receiptRoutes from "./routes/receiptRoutes.js";
 import userProfileRoutes from "./routes/userProfileRoutes.js";
 import gmailOAuthCallbackRoutes from "./routes/gmailOAuthCallbackRoutes.js";
+import reminderSettingsRoutes from "./routes/reminderSettingsRoutes.js";
 
 import { notFoundHandler } from "./middlewares/notFoundHandler.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
@@ -64,6 +65,7 @@ app.use("/api", monthlyRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/receipts", receiptRoutes);
 app.use("/api/profile", userProfileRoutes);
+app.use("/api/reminder-settings", reminderSettingsRoutes);
 
 // Tratamento de erros
 app.use(notFoundHandler);
