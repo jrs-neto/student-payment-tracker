@@ -84,7 +84,12 @@ test("OAuth errors preserve safe diagnostics and hide provider details", async (
       async () => {
         await assert.rejects(
           sendGmailMessageWithAttachment({ ...baseMessage, userId }),
-          (error) => error.message === "Falha segura no envio do recibo por e-mail." && Boolean(error.cause),
+          (error) =>
+            error.message ===
+              "Sua conexão com o Gmail expirou ou foi revogada. Reconecte sua conta nas configurações." &&
+            error.status === 409 &&
+            error.isSafe === true &&
+            Boolean(error.cause),
         );
       },
     );
@@ -181,7 +186,12 @@ test("reminder OAuth errors preserve safe diagnostics and hide provider details"
       async () => {
         await assert.rejects(
           sendGmailMessage({ ...reminderMessage, userId }),
-          (error) => error.message === "Falha segura no envio do lembrete por e-mail." && Boolean(error.cause),
+          (error) =>
+            error.message ===
+              "Sua conexão com o Gmail expirou ou foi revogada. Reconecte sua conta nas configurações." &&
+            error.status === 409 &&
+            error.isSafe === true &&
+            Boolean(error.cause),
         );
       },
     );
@@ -226,7 +236,12 @@ test("reminder Gmail API errors hide provider details", async (t) => {
       async () => {
         await assert.rejects(
           sendGmailMessage({ ...reminderMessage, userId }),
-          (error) => error.message === "Falha segura no envio do lembrete por e-mail." && Boolean(error.cause),
+          (error) =>
+            error.message ===
+              "A autorização do Gmail não está válida ou não possui permissão para enviar e-mails. Reconecte sua conta." &&
+            error.status === 409 &&
+            error.isSafe === true &&
+            Boolean(error.cause),
         );
       },
     );

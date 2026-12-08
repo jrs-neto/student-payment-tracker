@@ -12,10 +12,15 @@ const safeEnvelope = (status, message, requestId) => ({
 });
 
 test("normalizes connection failures and timeouts without exposing Axios messages", async () => {
-  assert.equal((await normalizeApiError({ isAxiosError: true, request: {}, message: "Network Error" })).message,
-    "Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.");
-  assert.equal((await normalizeApiError({ isAxiosError: true, code: "ECONNABORTED", message: "timeout of 100ms exceeded" })).message,
-    "A solicitação demorou mais que o esperado. Tente novamente.");
+  assert.equal(
+    (await normalizeApiError({ isAxiosError: true, request: {}, message: "Network Error" })).message,
+    "Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.",
+  );
+  assert.equal(
+    (await normalizeApiError({ isAxiosError: true, code: "ECONNABORTED", message: "timeout of 100ms exceeded" }))
+      .message,
+    "A solicitação demorou mais que o esperado. Tente novamente.",
+  );
 });
 
 test("uses session guidance for protected 401 while preserving login credential errors", async () => {
@@ -33,18 +38,32 @@ test("uses session guidance for protected 401 while preserving login credential 
   assert.equal((await normalizeApiError(passwordError)).message, "A senha atual está incorreta.");
 });
 
-test("normalizes 403 and 429 with friendly messages", async () => {
-  assert.equal((await normalizeApiError(safeEnvelope(403, "backend detail"))).message,
-    "Você não tem permissão para realizar esta operação.");
-  assert.equal((await normalizeApiError(safeEnvelope(429, "backend detail"))).message,
-    "Você realizou muitas solicitações em pouco tempo. Aguarde e tente novamente.");
+test("preserves safe backend messages for 403 and 429", async () => {
+  assert.equal(
+    (await normalizeApiError(safeEnvelope(403, "A autorização do Gmail não está válida. Reconecte sua conta.")))
+      .message,
+    "A autorização do Gmail não está válida. Reconecte sua conta.",
+  );
+
+  assert.equal(
+    (
+      await normalizeApiError(
+        safeEnvelope(429, "O limite temporário de envio do Gmail foi atingido. Tente novamente mais tarde."),
+      )
+    ).message,
+    "O limite temporário de envio do Gmail foi atingido. Tente novamente mais tarde.",
+  );
 });
 
 test("preserves safe validation and conflict messages", async () => {
-  assert.equal((await normalizeApiError(safeEnvelope(400, "O campo nome é obrigatório."))).message,
-    "O campo nome é obrigatório.");
-  assert.equal((await normalizeApiError(safeEnvelope(409, "Este registro já existe."))).message,
-    "Este registro já existe.");
+  assert.equal(
+    (await normalizeApiError(safeEnvelope(400, "O campo nome é obrigatório."))).message,
+    "O campo nome é obrigatório.",
+  );
+  assert.equal(
+    (await normalizeApiError(safeEnvelope(409, "Este registro já existe."))).message,
+    "Este registro já existe.",
+  );
 });
 
 test("preserves safe 5xx message and adds reference ID only when available", async () => {

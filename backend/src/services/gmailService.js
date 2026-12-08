@@ -25,6 +25,55 @@ function safeProviderCode(value) {
   return typeof value === "string" && SAFE_PROVIDER_CODES.has(value) ? value : undefined;
 }
 
+function createSafeGmailError(
+  error,
+  providerCode,
+  status,
+  fallbackMessage = "Não foi possível enviar o e-mail. Tente novamente mais tarde.",
+) {
+  // Preserva erros seguros já produzidos pelo serviço de conexão.
+  if (error?.isSafe === true) {
+    error.logged = true;
+    return error;
+  }
+
+  let message = fallbackMessage;
+  let safeStatus = 503;
+
+  if (providerCode === "invalid_grant") {
+    message = "Sua conexão com o Gmail expirou ou foi revogada. Reconecte sua conta nas configurações.";
+    safeStatus = 409;
+  } else if (
+    providerCode === "authError" ||
+    providerCode === "insufficientPermissions" ||
+    providerCode === "access_denied"
+  ) {
+    message =
+      "A autorização do Gmail não está válida ou não possui permissão para enviar e-mails. Reconecte sua conta.";
+    safeStatus = 409;
+  } else if (providerCode === "accessNotConfigured") {
+    message = "O serviço Gmail não está habilitado no projeto. Entre em contato com o administrador.";
+    safeStatus = 503;
+  } else if (providerCode === "rateLimitExceeded" || status === 429) {
+    message = "O limite temporário de envio do Gmail foi atingido. Tente novamente mais tarde.";
+    safeStatus = 429;
+  } else if (
+    providerCode === "invalid_client" ||
+    providerCode === "unauthorized_client" ||
+    providerCode === "invalid_scope"
+  ) {
+    message = "A configuração de autorização do Gmail precisa ser verificada pelo administrador.";
+    safeStatus = 503;
+  }
+
+  const safeError = new Error(message, { cause: error });
+  safeError.status = safeStatus;
+  safeError.isSafe = true;
+  safeError.logged = true;
+
+  return safeError;
+}
+
 function logAttachmentFailure(error, stage, status, providerCode, requestId) {
   console.error("Falha no envio de recibo pelo Gmail:", {
     stage,
@@ -208,7 +257,7 @@ export async function sendGmailMessage({ recipient, subject, text, userId }) {
     providerCode ??= safeProviderCode(error?.providerCode);
     stage = error?.stage || stage;
 
-    console.error("Falha no envio de lembrete pelo Gmail:", {
+    console.error("Falha no envio de e-mail pelo Gmail:", {
       stage,
       errorType:
         typeof error?.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "Error",
@@ -217,9 +266,7 @@ export async function sendGmailMessage({ recipient, subject, text, userId }) {
       providerCode,
     });
 
-    const safeError = new Error("Falha segura no envio do lembrete por e-mail.", { cause: error });
-    safeError.logged = true;
-    throw safeError;
+    throw createSafeGmailError(error, providerCode, responseStatus, "Falha segura no envio do lembrete por e-mail.");
   }
 }
 
@@ -278,8 +325,12 @@ export async function sendGmailMessageWithAttachment({
     ].join("\r\n");
   } catch (error) {
     logAttachmentFailure(error, "mime_prepare", undefined, undefined, requestId);
+
     const safeError = new Error("Falha segura no envio do recibo por e-mail.", { cause: error });
+    safeError.status = 503;
+    safeError.isSafe = true;
     safeError.logged = true;
+
     throw safeError;
   }
 
@@ -317,12 +368,13 @@ export async function sendGmailMessageWithAttachment({
     return { messageId: data.id };
   } catch (error) {
     responseStatus ??= Number.isInteger(error?.status) ? error.status : undefined;
+
     providerCode ??= safeProviderCode(error?.providerCode);
     stage = error?.stage || stage;
+
     logAttachmentFailure(error, stage, responseStatus, providerCode, requestId);
-    const safeError = new Error("Falha segura no envio do recibo por e-mail.", { cause: error });
-    safeError.logged = true;
-    throw safeError;
+
+    throw createSafeGmailError(error, providerCode, responseStatus, "Falha segura no envio do recibo por e-mail.");
   }
 }
 

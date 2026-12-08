@@ -53,7 +53,12 @@ test("falha de OAuth mantém erro externo genérico e registra metadados sem det
             filename: "recibo-000012.pdf",
             userId,
           }),
-          (error) => error.message === "Falha segura no envio do recibo por e-mail." && Boolean(error.cause),
+          (error) =>
+            error.message ===
+              "Sua conexão com o Gmail expirou ou foi revogada. Reconecte sua conta nas configurações." &&
+            error.status === 409 &&
+            error.isSafe === true &&
+            Boolean(error.cause),
         );
       },
     );

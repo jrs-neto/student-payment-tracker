@@ -197,7 +197,11 @@ export function createDemoApi(sourceApi) {
     if (receiptEmailMatch) {
       const receipt = receipts.find((entry) => entry.id === Number(receiptEmailMatch[1]));
       if (!receipt) throw demoError("Recibo não encontrado.", 404);
-      if (!receipt.recipient_email) throw demoError("Este recibo não possui e-mail de destinatário.", 422);
+      const email = typeof payload?.recipient_email === "string" ? payload.recipient_email.trim() : "";
+      if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw demoError("E-mail do destinatário inválido.", 400);
+      }
+      receipt.recipient_email = email;
       return { data: { message: "Envio de demonstração simulado; nenhum e-mail foi enviado." } };
     }
 

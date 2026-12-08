@@ -204,6 +204,20 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
     );
   });
 
+  await t.test("atualiza apenas o destinatário e impede alteração por outro usuário", async () => {
+    const receipt = await receiptService.createReceipt(receiptInput(), ownerId);
+    const changed = await receiptService.updateRecipientEmail(String(receipt.id), ownerId, "novo.destinatario@example.test");
+    assert.equal(changed.recipient_email, "novo.destinatario@example.test");
+    for (const [key, value] of Object.entries(receipt)) {
+      if (key !== "recipient_email") assert.deepEqual(changed[key], value, `campo ${key} foi alterado`);
+    }
+    await assert.rejects(
+      receiptService.updateRecipientEmail(String(receipt.id), otherOwnerId, "intruso@example.test"),
+      (error) => error.status === 404,
+    );
+    assert.equal((await receiptService.getReceipt(String(receipt.id), ownerId)).recipient_email, "novo.destinatario@example.test");
+  });
+
   await t.test("gera e envia PDF do snapshot sem permitir acesso cruzado ou alterar o recibo", async () => {
     const receipt = await receiptService.createReceipt(receiptInput(), ownerId);
     const pdf = await receiptDeliveryService.getReceiptPdf(String(receipt.id), ownerId);
@@ -222,9 +236,9 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
     };
     let sendResult;
     try {
-      sendResult = await receiptDeliveryService.emailReceipt(String(receipt.id), ownerId);
+      sendResult = await receiptDeliveryService.emailReceipt(String(receipt.id), ownerId, "outro@example.test");
       await assert.rejects(
-        receiptDeliveryService.emailReceipt(String(receipt.id), otherOwnerId),
+        receiptDeliveryService.emailReceipt(String(receipt.id), otherOwnerId, "outro@example.test"),
         (error) => error.status === 404,
       );
     } finally {
@@ -232,11 +246,11 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
     }
 
     assert.equal(sentMessages.length, 1);
-    assert.equal(sentMessages[0].recipient, "pagador@example.test");
+    assert.equal(sentMessages[0].recipient, "outro@example.test");
     assert.equal(sentMessages[0].filename, pdf.filename);
     assert.ok(sentMessages[0].attachment.subarray(0, 5).equals(Buffer.from("%PDF-")));
     assert.equal(sendResult.messageId, "mock-gmail-message");
-    assert.deepEqual(await receiptService.getReceipt(String(receipt.id), ownerId), receipt);
+    assert.equal((await receiptService.getReceipt(String(receipt.id), ownerId)).recipient_email, "outro@example.test");
   });
 });
 

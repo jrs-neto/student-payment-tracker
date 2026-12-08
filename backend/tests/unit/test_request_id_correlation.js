@@ -77,7 +77,7 @@ test("Gmail log, header and error response share the request ID without duplicat
 
     assert.equal(res.headers["X-Request-Id"], req.requestId);
     assert.equal(res.body.error.requestId, req.requestId);
-    assert.equal(res.statusCode, 500);
+    assert.equal(res.statusCode, 409);
     assert.equal(logs.length, 1);
     assert.equal(logs[0][1].requestId, req.requestId);
     const safeLog = JSON.stringify(logs);

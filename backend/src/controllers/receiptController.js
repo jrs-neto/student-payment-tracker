@@ -46,7 +46,7 @@ export const receiptController = {
 
   async email(req, res, next) {
     try {
-      const result = await receiptDeliveryService.emailReceipt(req.params.id, req.user.id, req.requestId);
+      const result = await receiptDeliveryService.emailReceipt(req.params.id, req.user.id, req.body?.recipient_email, req.requestId);
       return res.status(200).json(result);
     } catch (error) {
       next(error);

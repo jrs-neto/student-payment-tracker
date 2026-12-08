@@ -33,6 +33,7 @@ async function withServiceDoubles({ record = null, duplicate = false, failCreate
     create: receiptModel.create,
     listByUser: receiptModel.listByUser,
     findById: receiptModel.findById,
+    updateRecipientEmail: receiptModel.updateRecipientEmail,
   };
   const queries = [];
   const client = {
@@ -62,6 +63,7 @@ async function withServiceDoubles({ record = null, duplicate = false, failCreate
       create: originals.create,
       listByUser: originals.listByUser,
       findById: originals.findById,
+      updateRecipientEmail: originals.updateRecipientEmail,
     });
   }
 }
@@ -263,6 +265,46 @@ test("consulta e lista por usuário sem revelar recibos de outro proprietário",
   } finally {
     receiptModel.findById = originalFindById;
     receiptModel.listByUser = originalListByUser;
+  }
+});
+
+test("atualiza somente o destinatário após validar proprietário e e-mail", async () => {
+  const originalUpdate = receiptModel.updateRecipientEmail;
+  const originalFind = receiptModel.findById;
+  const original = { id: "501", user_id: 42, recipient_email: "old@example.test", amount_received: "125.50" };
+  let updateArgs;
+  receiptModel.updateRecipientEmail = async (...args) => {
+    updateArgs = args;
+    if (args[0] === "999") return null;
+    return { ...original, recipient_email: args[2] };
+  };
+  try {
+    const updated = await receiptService.updateRecipientEmail("501", 42, "  NEW@example.test  ");
+    assert.deepEqual(updateArgs, ["501", 42, "NEW@example.test"]);
+    assert.equal(updated.recipient_email, "NEW@example.test");
+    assert.equal(updated.amount_received, original.amount_received);
+    for (const invalid of ["bad-email", `${"a".repeat(316)}@b.co`]) {
+      await assert.rejects(receiptService.updateRecipientEmail("501", 42, invalid), (error) => error.status === 400);
+    }
+    await assert.rejects(receiptService.updateRecipientEmail("999", 42, "x@example.test"), (error) => error.status === 404);
+  } finally {
+    receiptModel.updateRecipientEmail = originalUpdate;
+    receiptModel.findById = originalFind;
+  }
+});
+
+test("modelo atualiza exclusivamente recipient_email e limita a atualização ao proprietário", async () => {
+  const originalQuery = pool.query;
+  let call;
+  pool.query = async (sql, values) => { call = { sql, values }; return { rows: [{ id: "5" }] }; };
+  try {
+    await receiptModel.updateRecipientEmail("5", 42, "x@example.test");
+    assert.match(call.sql, /SET recipient_email = \$1/i);
+    assert.doesNotMatch(call.sql, /SET[^;]*amount_received\s*=/i);
+    assert.match(call.sql, /WHERE id = \$2 AND user_id = \$3/i);
+    assert.deepEqual(call.values, ["x@example.test", "5", 42]);
+  } finally {
+    pool.query = originalQuery;
   }
 });
 

@@ -88,6 +88,17 @@ function normalizeOptionalText(value, fieldName, maxLength) {
   return normalized || null;
 }
 
+function normalizeRecipientEmail(value) {
+  if (typeof value !== "string" || value.trim().length > 320) {
+    throw createError("E-mail do destinatário inválido.", 400);
+  }
+  const email = value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw createError("E-mail do destinatário inválido.", 400);
+  }
+  return email;
+}
+
 export function validateBrazilianDocument(value, fieldName) {
   const original = normalizeOptionalText(value, fieldName, 18);
   if (original === null) return null;
@@ -253,6 +264,15 @@ export const receiptService = {
     validateUserId(userId);
     const receiptId = validateReceiptId(receiptIdParam);
     const receipt = await receiptModel.findById(receiptId, userId);
+    if (!receipt) throw createError("Recibo não encontrado.", 404);
+    return receipt;
+  },
+
+  async updateRecipientEmail(receiptIdParam, userId, recipientEmail) {
+    validateUserId(userId);
+    const receiptId = validateReceiptId(receiptIdParam);
+    const normalizedEmail = normalizeRecipientEmail(recipientEmail);
+    const receipt = await receiptModel.updateRecipientEmail(receiptId, userId, normalizedEmail);
     if (!receipt) throw createError("Recibo não encontrado.", 404);
     return receipt;
   },

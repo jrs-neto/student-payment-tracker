@@ -32,15 +32,12 @@ export const errorHandler = (err, req, res, next) => {
   };
 
   let message;
-  const errorCode =
-    err.isSafe === true && err.code === "INVALID_PASSWORD"
-      ? err.code
-      : undefined;
+  const errorCode = err.isSafe === true && err.code === "INVALID_PASSWORD" ? err.code : undefined;
 
-  // Erros 4xx são expostos somente se estiverem explicitamente marcados como seguros
+  // Mensagens explicitamente seguras podem ser exibidas em erros 4xx e 5xx.
   if (
     statusCode >= 400 &&
-    statusCode < 500 &&
+    statusCode < 600 &&
     err.isSafe === true &&
     typeof err.message === "string" &&
     err.message.trim()
@@ -55,7 +52,7 @@ export const errorHandler = (err, req, res, next) => {
     console.error("Falha interna na requisicao:", {
       requestId: req.requestId,
       method: req.method,
-      path: typeof req.route?.path === "string" ? `${req.baseUrl || ""}${req.route.path}` : (req.baseUrl || "/"),
+      path: typeof req.route?.path === "string" ? `${req.baseUrl || ""}${req.route.path}` : req.baseUrl || "/",
       status: statusCode,
       errorType: typeof err.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(err.name) ? err.name : "Error",
       code: safeLogCode(err.code),
