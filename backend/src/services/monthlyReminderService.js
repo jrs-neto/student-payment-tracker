@@ -3,6 +3,8 @@ import pool from "../config/database.js";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_ATTEMPTS = 3;
 const STALE_PROCESSING_MINUTES = 15;
+const DEFAULT_REMINDER_DAYS = [7, 1];
+
 const NEXT_DAILY_RETRY_SQL = `(
   date_trunc('day', NOW() AT TIME ZONE 'America/Sao_Paulo')
   + INTERVAL '1 day 9 hours'
@@ -16,6 +18,10 @@ const RECIPIENT_SQL = `
       THEN LOWER(BTRIM(s.email))
     ELSE NULL
   END
+`;
+
+const CONFIGURED_DAYS_SQL = `
+  COALESCE(urs.reminder_days, ARRAY[7, 1]::SMALLINT[])
 `;
 
 export function getSaoPauloDate(date = new Date()) {
@@ -50,6 +56,7 @@ export function groupReminderRows(rows) {
     const recipient = String(row.recipient_email || "")
       .trim()
       .toLowerCase();
+
     if (!EMAIL_PATTERN.test(recipient)) continue;
 
     const userId = row.user_id ?? row.userId;
@@ -66,8 +73,16 @@ export function groupReminderRows(rows) {
   return groups;
 }
 
+function getDaysUntilDue(dueDate, today) {
+  const due = new Date(`${String(dueDate).slice(0, 10)}T00:00:00.000Z`);
+  const current = new Date(`${String(today).slice(0, 10)}T00:00:00.000Z`);
+
+  return Math.round((due.getTime() - current.getTime()) / 86400000);
+}
+
 function formatDueDate(value) {
   const [year, month, day] = String(value).slice(0, 10).split("-").map(Number);
+
   return new Intl.DateTimeFormat("pt-BR", {
     timeZone: "UTC",
     day: "2-digit",
@@ -92,26 +107,12 @@ function formatAmount(value) {
 }
 
 export function buildReminderEmail(rows, today = getSaoPauloDate()) {
-  const hasSevenDayReminder = rows.some((row) => row.reminder_type === "7_days");
-  const hasOneDayReminder = rows.some((row) => row.reminder_type === "1_day");
-
-  let subject = "Lembrete de mensalidade";
-  if (hasSevenDayReminder && hasOneDayReminder) {
-    subject = "Lembretes de mensalidades";
-  } else if (hasOneDayReminder) {
-    subject = "Lembrete: mensalidade vence amanhã";
-  }
+  const subject = rows.length > 1 ? "Lembretes de mensalidades" : "Lembrete de mensalidade";
 
   const items = rows.map((row) => {
-    let reminderLabel = "Vencimento amanhã";
-
-    if (row.reminder_type === "7_days") {
-      const dueDate = new Date(`${row.due_date}T00:00:00.000Z`);
-      const todayDate = new Date(`${today}T00:00:00.000Z`);
-      const daysUntilDue = Math.round((dueDate.getTime() - todayDate.getTime()) / 86400000);
-      const dayLabel = daysUntilDue === 1 ? "dia" : "dias";
-      reminderLabel = `Vencimento em ${daysUntilDue} ${dayLabel}`;
-    }
+    const daysUntilDue = getDaysUntilDue(row.due_date, today);
+    const dayLabel = daysUntilDue === 1 ? "dia" : "dias";
+    const reminderLabel = daysUntilDue === 1 ? "Vencimento amanhã" : `Vencimento em ${daysUntilDue} ${dayLabel}`;
 
     return [
       `Aluno: ${row.student_name}`,
@@ -148,10 +149,7 @@ async function getPreviewRows(client, today) {
       rm.year AS reference_year,
       rm.month AS reference_month,
       ${RECIPIENT_SQL} AS recipient_email,
-      CASE
-        WHEN mr.due_date = $1::date + 7 THEN '7_days'
-        ELSE '1_day'
-      END AS reminder_type
+      configured.days_before_due
     FROM monthly_records mr
     JOIN students s
       ON s.id = mr.student_id
@@ -161,18 +159,19 @@ async function getPreviewRows(client, today) {
      AND rm.user_id = mr.user_id
     JOIN users u
       ON u.id = mr.user_id
+    LEFT JOIN user_reminder_settings urs
+      ON urs.user_id = mr.user_id
+    CROSS JOIN LATERAL unnest(${CONFIGURED_DAYS_SQL})
+      AS configured(days_before_due)
     WHERE mr.is_paid = FALSE
       AND u.is_demo = FALSE
-      AND mr.due_date IN ($1::date + 7, $1::date + 1)
+      AND mr.due_date = $1::date + configured.days_before_due
       AND ${RECIPIENT_SQL} IS NOT NULL
       AND NOT EXISTS (
         SELECT 1
         FROM monthly_reminder_logs l
         WHERE l.monthly_record_id = mr.id
-          AND l.reminder_type = CASE
-            WHEN mr.due_date = $1::date + 7 THEN '7_days'
-            ELSE '1_day'
-          END
+          AND l.days_before_due = configured.days_before_due
           AND l.due_date = mr.due_date
           AND l.status IN ('sent', 'processing', 'pending', 'failed')
       )
@@ -188,7 +187,7 @@ async function getPreviewRows(client, today) {
       rm.year AS reference_year,
       rm.month AS reference_month,
       ${RECIPIENT_SQL} AS recipient_email,
-      l.reminder_type
+      l.days_before_due
     FROM monthly_reminder_logs l
     JOIN monthly_records mr
       ON mr.id = l.monthly_record_id
@@ -203,12 +202,13 @@ async function getPreviewRows(client, today) {
      AND rm.user_id = mr.user_id
     JOIN users u
       ON u.id = mr.user_id
+    LEFT JOIN user_reminder_settings urs
+      ON urs.user_id = mr.user_id
     WHERE l.status IN ('pending', 'failed')
       AND l.attempt_count < $2
-      AND (l.reminder_type <> '1_day' OR l.attempt_count = 0)
       AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
       AND mr.due_date > $1::date
-      AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
+      AND l.days_before_due = ANY(${CONFIGURED_DAYS_SQL})
       AND u.is_demo = FALSE
       AND ${RECIPIENT_SQL} IS NOT NULL
     ORDER BY recipient_email, due_date, monthly_record_id;
@@ -229,7 +229,7 @@ async function claimReminderRows(client, today) {
         mr.due_date::text AS due_date,
         rm.year AS reference_year,
         rm.month AS reference_month,
-        l.reminder_type
+        l.days_before_due
       FROM monthly_reminder_logs l
       JOIN monthly_records mr
         ON mr.id = l.monthly_record_id
@@ -244,12 +244,13 @@ async function claimReminderRows(client, today) {
        AND rm.user_id = mr.user_id
       JOIN users u
         ON u.id = mr.user_id
+      LEFT JOIN user_reminder_settings urs
+        ON urs.user_id = mr.user_id
       WHERE l.status IN ('pending', 'failed')
         AND l.attempt_count < $2
-        AND (l.reminder_type <> '1_day' OR l.attempt_count = 0)
         AND (l.next_attempt_at IS NULL OR l.next_attempt_at <= NOW())
         AND mr.due_date > $1::date
-        AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
+        AND l.days_before_due = ANY(${CONFIGURED_DAYS_SQL})
         AND u.is_demo = FALSE
         AND ${RECIPIENT_SQL} IS NOT NULL
       ORDER BY l.id
@@ -271,7 +272,7 @@ async function claimReminderRows(client, today) {
         l.id,
         l.user_id,
         l.monthly_record_id,
-        l.reminder_type,
+        l.days_before_due,
         l.due_date,
         l.recipient_email
     )
@@ -279,7 +280,7 @@ async function claimReminderRows(client, today) {
       c.id AS log_id,
       c.user_id,
       c.monthly_record_id,
-      c.reminder_type,
+      c.days_before_due,
       c.due_date::text AS due_date,
       c.recipient_email,
       q.student_name,
@@ -322,7 +323,7 @@ async function markGroupFailed(logIds, error) {
       SET
         status = 'failed',
         next_attempt_at = CASE
-          WHEN attempt_count < $2 AND reminder_type = '7_days' THEN ${NEXT_DAILY_RETRY_SQL}
+          WHEN attempt_count < $2 THEN ${NEXT_DAILY_RETRY_SQL}
           ELSE NULL
         END,
         processing_started_at = NULL,
@@ -342,7 +343,7 @@ async function refreshClaimedRows(logIds, today) {
         l.id,
         l.user_id,
         l.monthly_record_id,
-        l.reminder_type,
+        l.days_before_due,
         l.due_date,
         ${RECIPIENT_SQL} AS recipient_email,
         mr.student_name,
@@ -363,10 +364,12 @@ async function refreshClaimedRows(logIds, today) {
        AND rm.user_id = mr.user_id
       JOIN users u
         ON u.id = mr.user_id
+      LEFT JOIN user_reminder_settings urs
+        ON urs.user_id = mr.user_id
       WHERE l.id = ANY($1::bigint[])
         AND l.status = 'processing'
         AND mr.due_date > $2::date
-        AND (l.reminder_type <> '7_days' OR mr.due_date > $2::date + 1)
+        AND l.days_before_due = ANY(${CONFIGURED_DAYS_SQL})
         AND u.is_demo = FALSE
         AND ${RECIPIENT_SQL} IS NOT NULL
     ),
@@ -377,7 +380,7 @@ async function refreshClaimedRows(logIds, today) {
         next_attempt_at = NULL,
         processing_started_at = NULL,
         updated_at = NOW(),
-        last_error = 'Mensalidade alterada ou contato inválido antes do envio.'
+        last_error = 'Mensalidade alterada, prazo removido ou contato inválido antes do envio.'
       WHERE l.id = ANY($1::bigint[])
         AND l.status = 'processing'
         AND NOT EXISTS (SELECT 1 FROM current_rows c WHERE c.id = l.id)
@@ -395,7 +398,7 @@ async function refreshClaimedRows(logIds, today) {
       c.id AS log_id,
       c.user_id,
       c.monthly_record_id,
-      c.reminder_type,
+      c.days_before_due,
       c.due_date::text AS due_date,
       c.recipient_email,
       c.student_name,
@@ -461,7 +464,7 @@ export const monthlyReminderService = {
             next_attempt_at = NULL,
             processing_started_at = NULL,
             updated_at = NOW(),
-            last_error = 'Mensalidade paga, excluída ou com vencimento alterado.'
+            last_error = 'Mensalidade paga, excluída, vencimento alterado ou prazo removido.'
           WHERE l.status IN ('pending', 'failed')
             AND NOT EXISTS (
               SELECT 1
@@ -469,13 +472,16 @@ export const monthlyReminderService = {
               JOIN students s
                 ON s.id = mr.student_id
                AND s.user_id = mr.user_id
-              JOIN users u ON u.id = mr.user_id
+              JOIN users u
+                ON u.id = mr.user_id
+              LEFT JOIN user_reminder_settings urs
+                ON urs.user_id = mr.user_id
               WHERE mr.id = l.monthly_record_id
                 AND mr.user_id = l.user_id
                 AND mr.is_paid = FALSE
                 AND mr.due_date = l.due_date
                 AND mr.due_date > $1::date
-                AND (l.reminder_type <> '7_days' OR mr.due_date > $1::date + 1)
+                AND l.days_before_due = ANY(${CONFIGURED_DAYS_SQL})
                 AND u.is_demo = FALSE
                 AND ${RECIPIENT_SQL} IS NOT NULL
             );
@@ -488,7 +494,7 @@ export const monthlyReminderService = {
           INSERT INTO monthly_reminder_logs (
             user_id,
             monthly_record_id,
-            reminder_type,
+            days_before_due,
             due_date,
             recipient_email,
             status,
@@ -498,10 +504,7 @@ export const monthlyReminderService = {
           SELECT
             mr.user_id,
             mr.id,
-            CASE
-              WHEN mr.due_date = $1::date + 7 THEN '7_days'
-              ELSE '1_day'
-            END,
+            configured.days_before_due,
             mr.due_date,
             ${RECIPIENT_SQL},
             'pending',
@@ -513,16 +516,21 @@ export const monthlyReminderService = {
            AND s.user_id = mr.user_id
           JOIN users u
             ON u.id = mr.user_id
+          LEFT JOIN user_reminder_settings urs
+            ON urs.user_id = mr.user_id
+          CROSS JOIN LATERAL unnest(${CONFIGURED_DAYS_SQL})
+            AS configured(days_before_due)
           WHERE mr.is_paid = FALSE
             AND u.is_demo = FALSE
-            AND mr.due_date IN ($1::date + 7, $1::date + 1)
+            AND mr.due_date = $1::date + configured.days_before_due
             AND ${RECIPIENT_SQL} IS NOT NULL
-          ON CONFLICT (monthly_record_id, reminder_type, due_date)
+          ON CONFLICT (monthly_record_id, days_before_due, due_date)
           DO UPDATE SET
             recipient_email = EXCLUDED.recipient_email,
             status = 'pending',
             attempt_count = 0,
             next_attempt_at = NOW(),
+            processing_started_at = NULL,
             last_error = NULL,
             updated_at = NOW()
           WHERE monthly_reminder_logs.status = 'cancelled';
@@ -538,6 +546,7 @@ export const monthlyReminderService = {
       } catch (rollbackError) {
         console.error("Falha ao reverter transação de lembretes:", rollbackError.message);
       }
+
       throw error;
     } finally {
       client.release();
@@ -550,6 +559,7 @@ export const monthlyReminderService = {
             today,
           )
         : [];
+
     const groups = groupReminderRows(currentRows);
     let sentGroups = 0;
     let failedGroups = 0;
@@ -564,11 +574,13 @@ export const monthlyReminderService = {
         sentGroups += 1;
       } catch (error) {
         failedGroups += 1;
+
         try {
           await markGroupFailed(logIds, error);
         } catch (updateError) {
           console.error("Não foi possível registrar falha de envio:", updateError.message);
         }
+
         console.error("Falha ao enviar um grupo de lembretes:", error.message);
       }
     }
