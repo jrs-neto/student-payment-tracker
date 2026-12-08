@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test tests/unit/*.js",
+    "test": "cross-env NODE_ENV=test node --test tests/unit/*.js",
     "provision:demo": "node scripts/provisionDemo.js"
   },
   "keywords": [],
@@ -28,5 +28,8 @@
     "pdfkit": "^0.21.0",
     "pg": "^8.13.1",
     "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "cross-env": "^10.1.0"
   }
 }

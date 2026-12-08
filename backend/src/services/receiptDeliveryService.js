@@ -23,14 +23,17 @@ export const receiptDeliveryService = {
     return { buffer, filename };
   },
 
-  async emailReceipt(receiptId, userId, requestId) {
+  async emailReceipt(receiptId, userId, recipientEmail, requestId) {
     const receipt = await receiptService.getReceipt(receiptId, userId);
-    const recipient = typeof receipt.recipient_email === "string" ? receipt.recipient_email.trim() : "";
-    if (!EMAIL_PATTERN.test(recipient)) {
-      throw createSafeError("Este recibo não possui um e-mail de destinatário válido.", 422);
+    const recipient = typeof recipientEmail === "string" ? recipientEmail.trim() : "";
+
+    if (recipient.length > 320 || !EMAIL_PATTERN.test(recipient)) {
+      throw createSafeError("E-mail do destinatário inválido.", 400);
     }
+
     const { buffer, filename } = await receiptPdfService.generateReceiptPdf(receipt);
 
+    // Se o Gmail falhar, a operação é interrompida e o endereço não é alterado.
     const result = await gmailService.sendGmailMessageWithAttachment({
       recipient,
       subject: `Recibo nº ${receipt.receipt_number}`,
@@ -38,11 +41,26 @@ export const receiptDeliveryService = {
       attachment: buffer,
       filename,
       requestId,
+      userId,
     });
 
-    return {
-      message: "Recibo enviado por e-mail.",
-      ...(result?.messageId ? { messageId: result.messageId } : {}),
-    };
+    // O envio já foi aceito pelo Gmail. Uma falha daqui em diante
+    // não deve ser apresentada como se o e-mail não tivesse sido enviado.
+    try {
+      await receiptService.updateRecipientEmail(receiptId, userId, recipient);
+
+      return {
+        message: "Recibo enviado por e-mail.",
+        recipientEmailSaved: true,
+        ...(result?.messageId ? { messageId: result.messageId } : {}),
+      };
+    } catch {
+      return {
+        message:
+          "O e-mail foi enviado, mas não foi possível salvar o novo endereço no histórico. O endereço anterior foi mantido. Não reenvie o recibo; verifique o envio antes de tentar novamente.",
+        recipientEmailSaved: false,
+        ...(result?.messageId ? { messageId: result.messageId } : {}),
+      };
+    }
   },
 };

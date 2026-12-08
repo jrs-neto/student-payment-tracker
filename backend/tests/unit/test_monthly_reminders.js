@@ -41,6 +41,8 @@ test("5. Agrupa pelo endereço dentro do mesmo usuário, sem misturar contas", (
   assert.equal(groups.get("10:responsavel@example.com").rows.length, 2);
   assert.equal(groups.get("10:outro@example.com").rows.length, 1);
   assert.equal(groups.get("20:responsavel@example.com").rows.length, 1);
+  assert.equal(groups.get("10:responsavel@example.com").userId, 10);
+  assert.equal(groups.get("20:responsavel@example.com").userId, 20);
 });
 test("6. Monta e-mail com os dados e o tipo correto de lembrete", () => {
   const email = buildReminderEmail(
@@ -328,11 +330,16 @@ test("11. Envia em grupos distintos para usuários diferentes com o mesmo destin
     records: [reminderRecord(), reminderRecord({ id: 52, monthly_record_id: 52, user_id: 20, userId: 20 })],
     refreshedRows: [first, second],
   });
-  const recipients = [];
-  await runReminderSend(db, async ({ recipient }) => {
-    recipients.push(recipient);
+  const sentEmails = [];
+
+  await runReminderSend(db, async ({ userId, recipient }) => {
+    sentEmails.push({ userId, recipient });
   });
-  assert.deepEqual(recipients, ["responsavel@example.com", "responsavel@example.com"]);
+
+  assert.deepEqual(sentEmails, [
+    { userId: 10, recipient: "responsavel@example.com" },
+    { userId: 20, recipient: "responsavel@example.com" },
+  ]);
 });
 
 test("12. Recupera processing parado há mais de quinze minutos", async () => {
@@ -412,6 +419,58 @@ test("15. Revalida mensalidade após reserva antes de enviar", async () => {
   });
   assert.equal(sent, 0);
   assert.equal(db.logs[0].status, "cancelled");
+});
+
+test("13b. Adia nova tentativa de lembrete de 7 dias após falha", async () => {
+  const db = createReminderDb({
+    logs: [
+      reminderLog({
+        reminderType: "7_days",
+        dueDate: "2026-12-10",
+      }),
+    ],
+    records: [
+      reminderRecord({
+        dueDate: "2026-12-10",
+        due_date: "2026-12-10",
+      }),
+    ],
+  });
+
+  const originalError = console.error;
+  console.error = () => {};
+
+  try {
+    await runReminderSend(db, async () => {
+      throw new Error("falha simulada");
+    });
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(db.logs[0].status, "failed");
+  assert.equal(db.logs[0].attemptCount, 1);
+  assert.ok(db.logs[0].nextAttemptAt > Date.now());
+
+  let attempts = 0;
+
+  await runReminderSend(db, async () => {
+    attempts += 1;
+  });
+
+  assert.equal(attempts, 0);
+  assert.equal(db.logs[0].status, "failed");
+
+  // Simula a chegada do horário da próxima tentativa.
+  db.logs[0].nextAttemptAt = Date.now() - 1;
+
+  await runReminderSend(db, async () => {
+    attempts += 1;
+  });
+
+  assert.equal(attempts, 1);
+  assert.equal(db.logs[0].status, "sent");
+  assert.equal(db.logs[0].attemptCount, 2);
 });
 
 test.after(async () => {

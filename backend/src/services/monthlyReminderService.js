@@ -47,12 +47,19 @@ export function groupReminderRows(rows) {
   const groups = new Map();
 
   for (const row of rows) {
-    const recipient = String(row.recipient_email || "").trim().toLowerCase();
+    const recipient = String(row.recipient_email || "")
+      .trim()
+      .toLowerCase();
     if (!EMAIL_PATTERN.test(recipient)) continue;
 
-    const ownerId = String(row.user_id ?? row.userId ?? "missing-user");
+    const userId = row.user_id ?? row.userId;
+    const ownerId = String(userId ?? "missing-user");
     const groupKey = `${ownerId}:${recipient}`;
-    if (!groups.has(groupKey)) groups.set(groupKey, { recipient, rows: [] });
+
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, { userId, recipient, rows: [] });
+    }
+
     groups.get(groupKey).rows.push(row);
   }
 
@@ -536,19 +543,23 @@ export const monthlyReminderService = {
       client.release();
     }
 
-    const currentRows = rows.length > 0
-      ? await refreshClaimedRows(rows.map((row) => row.log_id), today)
-      : [];
+    const currentRows =
+      rows.length > 0
+        ? await refreshClaimedRows(
+            rows.map((row) => row.log_id),
+            today,
+          )
+        : [];
     const groups = groupReminderRows(currentRows);
     let sentGroups = 0;
     let failedGroups = 0;
 
-    for (const { recipient, rows: groupRows } of groups.values()) {
+    for (const { userId, recipient, rows: groupRows } of groups.values()) {
       const logIds = groupRows.map((row) => row.log_id);
       const { subject, text } = buildReminderEmail(groupRows, today);
 
       try {
-        const result = await sendEmail({ recipient, subject, text });
+        const result = await sendEmail({ userId, recipient, subject, text });
         await markGroupSent(logIds, result?.messageId || null);
         sentGroups += 1;
       } catch (error) {

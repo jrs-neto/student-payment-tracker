@@ -86,3 +86,26 @@ test("validações de aluno são marcadas como seguras sem liberar erros inesper
   errorHandler(new Error("database secret"), { requestId: "request-3" }, res, () => {});
   assert.equal(res.body.error.message, "Ocorreu um erro ao processar a requisi\u00e7\u00e3o.");
 });
+
+test("errorHandler preserva mensagens seguras 5xx", () => {
+  const res = responseRecorder();
+
+  errorHandler(
+    {
+      status: 503,
+      isSafe: true,
+      logged: true,
+      message: "O serviço Gmail está temporariamente indisponível. Tente novamente.",
+    },
+    { requestId: "request-4" },
+    res,
+    () => {},
+  );
+
+  assert.equal(res.statusCode, 503);
+  assert.deepEqual(res.body.error, {
+    status: 503,
+    message: "O serviço Gmail está temporariamente indisponível. Tente novamente.",
+    requestId: "request-4",
+  });
+});

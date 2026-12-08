@@ -72,6 +72,8 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
   const [monthsRetry, setMonthsRetry] = useState(0);
   const [historyRetry, setHistoryRetry] = useState(0);
   const [preview, setPreview] = useState(null);
+  const [emailReceipt, setEmailReceipt] = useState(null);
+  const [recipientEmail, setRecipientEmail] = useState("");
   const previewFrame = useRef(null);
   const editedIssuerFields = useRef(new Set());
 
@@ -274,24 +276,63 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
     }
   }
 
-  async function sendReceipt(receipt) {
-    if (!receipt.recipient_email) {
-      setError("Este recibo não tem e-mail de destinatário. Emita outro recibo com o e-mail preenchido para permitir o envio.");
-      return;
-    }
-    if (!window.confirm(`Enviar o recibo ${receipt.receipt_number || `#${receipt.id}`} para ${receipt.recipient_email}?`)) return;
+  function sendReceipt(receipt) {
     setError("");
     setNotice("");
-    setBusyReceiptId(receipt.id);
+    setEmailReceipt(receipt);
+    setRecipientEmail(receipt.recipient_email || "");
+  }
+
+
+  async function confirmEmailReceipt(event) {
+    event.preventDefault();
+
+    if (!emailReceipt || busyReceiptId === emailReceipt.id) return;
+
+    const normalizedEmail = recipientEmail.trim();
+
+    if (
+      normalizedEmail.length > 320 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      setError("Informe um e-mail de destinatário válido.");
+      return;
+    }
+
+    setError("");
+    setNotice("");
+    setBusyReceiptId(emailReceipt.id);
+
     try {
-      const response = await dataApi.post(`/receipts/${receipt.id}/email`);
-      setNotice(response.data?.message || "Recibo enviado por e-mail.");
+      const response = await dataApi.post(
+        `/receipts/${emailReceipt.id}/email`,
+        { recipient_email: normalizedEmail },
+      );
+
+      if (response.data?.recipientEmailSaved !== false) {
+        setHistory((current) =>
+          current.map((receipt) =>
+            receipt.id === emailReceipt.id
+              ? { ...receipt, recipient_email: normalizedEmail }
+              : receipt,
+          ),
+        );
+      }
+
+      setNotice(
+        response.data?.message || "Recibo enviado por e-mail.",
+      );
+
+      setEmailReceipt(null);
     } catch (sendError) {
-      setError(`O recibo continua emitido. ${await getApiErrorMessage(sendError)}`);
+      setError(
+        `O recibo continua emitido. ${await getApiErrorMessage(sendError)}`,
+      );
     } finally {
       setBusyReceiptId(null);
     }
   }
+
 
   const inputClass = "w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-main)] outline-none focus:border-purple-500";
   const labelClass = "mb-1 block text-sm font-medium text-[var(--text-main)]";
@@ -313,33 +354,33 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
       <section className="mb-8 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-sm sm:p-6">
         <h2 className="mb-4 text-lg font-semibold">Emitir recibo</h2>
         <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <fieldset className="sm:col-span-2 lg:col-span-3">
-              <legend className="mb-2 text-sm font-medium">Tipo de recibo</legend>
-              <div className="flex flex-wrap gap-4 text-sm">
-                <label className="flex items-center gap-2"><input type="radio" name="receiptType" checked={linked} onChange={() => dispatchUi({ type: "select-linked" })} /> Vinculado a mensalidade paga</label>
-                <label className="flex items-center gap-2"><input type="radio" name="receiptType" checked={!linked} onChange={() => { dispatchUi({ type: "select-independent" }); setSelectedRecordId(""); }} /> Independente</label>
-              </div>
-            </fieldset>
-            {linked && <>
-              {monthsError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 sm:col-span-2 lg:col-span-3 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">Não foi possível carregar as competências: {monthsError} <button type="button" onClick={() => setMonthsRetry((attempt) => attempt + 1)} className="ml-2 font-semibold underline">Tentar novamente</button></div>}
-              {loadingMonths && months.length === 0 && <p role="status" className="text-sm text-[var(--text-muted)]">Carregando competências...</p>}
-              <label><span className={labelClass}>Competência</span><select className={inputClass} value={selectedMonthId} disabled={loadingMonths && months.length === 0} onChange={(event) => { setSelectedMonthId(event.target.value); setSelectedRecordId(""); }}><option value="">{loadingMonths && months.length === 0 ? "Carregando competências..." : "Selecione a competência"}</option>{months.map((month) => <option key={month.id} value={month.id}>{formatMonth(month)}</option>)}</select></label>
-              <label className="sm:col-span-2"><span className={labelClass}>Mensalidade paga</span><select className={inputClass} value={selectedRecordId} disabled={!selectedMonthId || loadingRecords} onChange={(event) => setSelectedRecordId(event.target.value)}><option value="">{loadingRecords ? "Carregando..." : paidRecords.length ? "Selecione uma mensalidade" : "Nenhuma mensalidade paga nesta competência"}</option>{paidRecords.map((record) => <option key={record.id} value={record.id}>{record.student_name} · {formatMoney(record.amount)} · {record.due_date?.slice(0, 10)}</option>)}</select></label>
-            </>}
-            <label><span className={labelClass}>Valor recebido</span><input className={inputClass} name="amount_received" value={form.amount_received} onChange={updateField} inputMode="decimal" placeholder="0,00" required /></label>
-            <label><span className={labelClass}>Nome do pagador</span><input className={inputClass} name="payer_name" value={form.payer_name} onChange={updateField} maxLength={150} required /></label>
-            <label><span className={labelClass}>CPF/CNPJ do pagador (opcional)</span><input className={inputClass} name="payer_document" value={form.payer_document} onChange={updateField} maxLength={18} /></label>
-            <label><span className={labelClass}>Preposição</span><select className={inputClass} name="preposition" value={form.preposition} onChange={updateField}>{PREPOSITIONS.map((option) => <option key={option}>{option}</option>)}</select></label>
-            <label className="sm:col-span-2"><span className={labelClass}>Descrição do referente</span><input className={inputClass} name="description" value={form.description} onChange={updateField} maxLength={10000} required /></label>
-            <label><span className={labelClass}>Nome do emissor</span><input className={inputClass} name="issuer_name" value={form.issuer_name} onChange={updateField} maxLength={150} required /></label>
-            <label><span className={labelClass}>CPF/CNPJ do emissor (opcional)</span><input className={inputClass} name="issuer_document" value={form.issuer_document} onChange={updateField} maxLength={18} /></label>
-            <label><span className={labelClass}>Telefone do emissor (opcional)</span><input className={inputClass} name="issuer_phone" value={form.issuer_phone} onChange={updateField} maxLength={32} /></label>
-            <label><span className={labelClass}>Cidade</span><input className={inputClass} name="city" value={form.city} onChange={updateField} maxLength={150} required /></label>
-            <label><span className={labelClass}>Data do pagamento</span><input className={inputClass} type="date" name="payment_date" value={form.payment_date} onChange={updateField} required /></label>
-            <label><span className={labelClass}>Forma de pagamento</span><select className={inputClass} name="payment_method" value={form.payment_method} onChange={updateField}>{PAYMENT_METHODS.map((option) => <option key={option}>{option}</option>)}</select></label>
-            <label className="sm:col-span-2"><span className={labelClass}>E-mail do destinatário (opcional; necessário para envio)</span><input className={inputClass} type="email" name="recipient_email" value={form.recipient_email} onChange={updateField} maxLength={320} /></label>
-            <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" name="two_copies" checked={form.two_copies} onChange={updateField} /> Duas vias (duas páginas A4)</label>
-            <div className="sm:col-span-2 lg:col-span-3"><button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-purple-700 disabled:opacity-60"><FileText size={17} />{saving ? "Emitindo..." : "Emitir recibo"}</button></div>
+          <fieldset className="sm:col-span-2 lg:col-span-3">
+            <legend className="mb-2 text-sm font-medium">Tipo de recibo</legend>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="flex items-center gap-2"><input type="radio" name="receiptType" checked={linked} onChange={() => dispatchUi({ type: "select-linked" })} /> Vinculado a mensalidade paga</label>
+              <label className="flex items-center gap-2"><input type="radio" name="receiptType" checked={!linked} onChange={() => { dispatchUi({ type: "select-independent" }); setSelectedRecordId(""); }} /> Independente</label>
+            </div>
+          </fieldset>
+          {linked && <>
+            {monthsError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 sm:col-span-2 lg:col-span-3 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">Não foi possível carregar as competências: {monthsError} <button type="button" onClick={() => setMonthsRetry((attempt) => attempt + 1)} className="ml-2 font-semibold underline">Tentar novamente</button></div>}
+            {loadingMonths && months.length === 0 && <p role="status" className="text-sm text-[var(--text-muted)]">Carregando competências...</p>}
+            <label><span className={labelClass}>Competência</span><select className={inputClass} value={selectedMonthId} disabled={loadingMonths && months.length === 0} onChange={(event) => { setSelectedMonthId(event.target.value); setSelectedRecordId(""); }}><option value="">{loadingMonths && months.length === 0 ? "Carregando competências..." : "Selecione a competência"}</option>{months.map((month) => <option key={month.id} value={month.id}>{formatMonth(month)}</option>)}</select></label>
+            <label className="sm:col-span-2"><span className={labelClass}>Mensalidade paga</span><select className={inputClass} value={selectedRecordId} disabled={!selectedMonthId || loadingRecords} onChange={(event) => setSelectedRecordId(event.target.value)}><option value="">{loadingRecords ? "Carregando..." : paidRecords.length ? "Selecione uma mensalidade" : "Nenhuma mensalidade paga nesta competência"}</option>{paidRecords.map((record) => <option key={record.id} value={record.id}>{record.student_name} · {formatMoney(record.amount)} · {record.due_date?.slice(0, 10)}</option>)}</select></label>
+          </>}
+          <label><span className={labelClass}>Valor recebido</span><input className={inputClass} name="amount_received" value={form.amount_received} onChange={updateField} inputMode="decimal" placeholder="0,00" required /></label>
+          <label><span className={labelClass}>Nome do pagador</span><input className={inputClass} name="payer_name" value={form.payer_name} onChange={updateField} maxLength={150} required /></label>
+          <label><span className={labelClass}>CPF/CNPJ do pagador (opcional)</span><input className={inputClass} name="payer_document" value={form.payer_document} onChange={updateField} maxLength={18} /></label>
+          <label><span className={labelClass}>Preposição</span><select className={inputClass} name="preposition" value={form.preposition} onChange={updateField}>{PREPOSITIONS.map((option) => <option key={option}>{option}</option>)}</select></label>
+          <label className="sm:col-span-2"><span className={labelClass}>Descrição do referente</span><input className={inputClass} name="description" value={form.description} onChange={updateField} maxLength={10000} required /></label>
+          <label><span className={labelClass}>Nome do emissor</span><input className={inputClass} name="issuer_name" value={form.issuer_name} onChange={updateField} maxLength={150} required /></label>
+          <label><span className={labelClass}>CPF/CNPJ do emissor (opcional)</span><input className={inputClass} name="issuer_document" value={form.issuer_document} onChange={updateField} maxLength={18} /></label>
+          <label><span className={labelClass}>Telefone do emissor (opcional)</span><input className={inputClass} name="issuer_phone" value={form.issuer_phone} onChange={updateField} maxLength={32} /></label>
+          <label><span className={labelClass}>Cidade</span><input className={inputClass} name="city" value={form.city} onChange={updateField} maxLength={150} required /></label>
+          <label><span className={labelClass}>Data do pagamento</span><input className={inputClass} type="date" name="payment_date" value={form.payment_date} onChange={updateField} required /></label>
+          <label><span className={labelClass}>Forma de pagamento</span><select className={inputClass} name="payment_method" value={form.payment_method} onChange={updateField}>{PAYMENT_METHODS.map((option) => <option key={option}>{option}</option>)}</select></label>
+          <label className="sm:col-span-2"><span className={labelClass}>E-mail do destinatário (opcional; necessário para envio)</span><input className={inputClass} type="email" name="recipient_email" value={form.recipient_email} onChange={updateField} maxLength={320} /></label>
+          <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" name="two_copies" checked={form.two_copies} onChange={updateField} /> Duas vias (duas páginas A4)</label>
+          <div className="sm:col-span-2 lg:col-span-3"><button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-purple-700 disabled:opacity-60"><FileText size={17} />{saving ? "Emitindo..." : "Emitir recibo"}</button></div>
         </form>
       </section>
 
@@ -358,33 +399,42 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
         {historyOpen && <div className="space-y-4 border-t border-[var(--border-color)] p-4 sm:p-6">
           {historyError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">Não foi possível carregar o histórico: {historyError} <button type="button" onClick={() => setHistoryRetry((attempt) => attempt + 1)} className="ml-2 font-semibold underline">Tentar novamente</button></div>}
           {loadingHistory && history.length === 0 ? <p role="status" className="text-sm text-[var(--text-muted)]">Carregando histórico...</p> : history.length === 0 && !historyError ? <p className="rounded-lg bg-gray-50 p-4 text-sm text-[var(--text-muted)] dark:bg-white/5">Nenhum recibo emitido ainda.</p> : history.length === 0 ? null : (
-          <div className="space-y-4">{historyGroups.map((group) => {
-            const groupOpen = expandedHistoryGroups.has(group.key);
-            return <section key={group.key} aria-label={`Recibos de ${group.label}`} className="overflow-hidden rounded-lg border border-[var(--border-color)]">
-            <button
-              type="button"
-              onClick={() => dispatchUi({ type: "toggle-history-group", key: group.key })}
-              aria-expanded={groupOpen}
-              className="flex w-full flex-wrap items-center justify-between gap-2 bg-gray-50 px-4 py-3 text-left transition hover:bg-gray-100 dark:bg-[#151021] dark:hover:bg-[#231935]"
-            >
-              <span className="flex items-center gap-2 font-semibold capitalize text-[var(--text-main)]">
-                {groupOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-                {group.label}
-              </span>
-              <span className="text-sm text-[var(--text-muted)]">{group.count} {group.count === 1 ? "recibo" : "recibos"} · {formatMoney(group.totalCents / 100)}</span>
-            </button>
-            {groupOpen && <div className="space-y-3 border-t border-[var(--border-color)] p-3">{group.receipts.map((receipt) => <article key={receipt.id} className="flex flex-col gap-3 rounded-lg border border-[var(--border-color)] p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1"><p className="font-semibold">{receipt.receipt_number || `Recibo #${receipt.id}`} · {formatMoney(receipt.amount_received)}</p><p className="mt-1 truncate text-sm text-[var(--text-muted)]">Pagador: {receipt.payer_name} · {receipt.description}</p><p className="mt-1 text-xs text-[var(--text-muted)]">Data: {receipt.payment_date?.slice(0, 10)} · {receipt.payment_method}{receipt.monthly_record_id ? " · Vinculado a mensalidade" : " · Independente"}</p>
-                <details className="mt-2 text-xs text-[var(--text-muted)]"><summary className="w-fit cursor-pointer font-medium">Ver dados do recibo</summary><div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2"><span>Documento do pagador: {receipt.payer_document || "Não informado"}</span><span>Preposição: {receipt.preposition}</span><span>Emissor: {receipt.issuer_name}</span><span>Documento do emissor: {receipt.issuer_document || "Não informado"}</span><span>Telefone: {receipt.issuer_phone || "Não informado"}</span><span>Cidade: {receipt.city}</span><span>Destinatário: {receipt.recipient_email || "Não informado"}</span><span>Duas vias: {receipt.two_copies ? "Sim" : "Não"}</span></div></details>
-                {!receipt.recipient_email && <p className="mt-2 text-xs text-[var(--text-muted)]">O envio fica indisponível porque este recibo não tem destinatário salvo. Informe o e-mail ao emitir outro recibo.</p>}
-              </div>
-              <div className="flex shrink-0 flex-wrap gap-2"><button type="button" onClick={() => previewReceipt(receipt)} disabled={busyReceiptId === receipt.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-white/5"><Eye size={16} />Visualizar</button><button type="button" onClick={() => downloadReceipt(receipt)} disabled={busyReceiptId === receipt.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-white/5"><Download size={16} />Baixar</button><button type="button" onClick={() => sendReceipt(receipt)} disabled={busyReceiptId === receipt.id || !receipt.recipient_email} title={receipt.recipient_email ? "Enviar por e-mail" : "Informe um endereço de e-mail ao emitir o recibo para habilitar o envio."} className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-2 text-sm text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"><Send size={16} />E-mail</button></div>
-            </article>)}</div>}
-          </section>;
-          })}</div>
-        )}
+            <div className="space-y-4">{historyGroups.map((group) => {
+              const groupOpen = expandedHistoryGroups.has(group.key);
+              return <section key={group.key} aria-label={`Recibos de ${group.label}`} className="overflow-hidden rounded-lg border border-[var(--border-color)]">
+                <button
+                  type="button"
+                  onClick={() => dispatchUi({ type: "toggle-history-group", key: group.key })}
+                  aria-expanded={groupOpen}
+                  className="flex w-full flex-wrap items-center justify-between gap-2 bg-gray-50 px-4 py-3 text-left transition hover:bg-gray-100 dark:bg-[#151021] dark:hover:bg-[#231935]"
+                >
+                  <span className="flex items-center gap-2 font-semibold capitalize text-[var(--text-main)]">
+                    {groupOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                    {group.label}
+                  </span>
+                  <span className="text-sm text-[var(--text-muted)]">{group.count} {group.count === 1 ? "recibo" : "recibos"} · {formatMoney(group.totalCents / 100)}</span>
+                </button>
+                {groupOpen && <div className="space-y-3 border-t border-[var(--border-color)] p-3">{group.receipts.map((receipt) => <article key={receipt.id} className="flex flex-col gap-3 rounded-lg border border-[var(--border-color)] p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1"><p className="font-semibold">{receipt.receipt_number || `Recibo #${receipt.id}`} · {formatMoney(receipt.amount_received)}</p><p className="mt-1 truncate text-sm text-[var(--text-muted)]">Pagador: {receipt.payer_name} · {receipt.description}</p><p className="mt-1 text-xs text-[var(--text-muted)]">Data: {receipt.payment_date?.slice(0, 10)} · {receipt.payment_method}{receipt.monthly_record_id ? " · Vinculado a mensalidade" : " · Independente"}</p>
+                    <details className="mt-2 text-xs text-[var(--text-muted)]"><summary className="w-fit cursor-pointer font-medium">Ver dados do recibo</summary><div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2"><span>Documento do pagador: {receipt.payer_document || "Não informado"}</span><span>Preposição: {receipt.preposition}</span><span>Emissor: {receipt.issuer_name}</span><span>Documento do emissor: {receipt.issuer_document || "Não informado"}</span><span>Telefone: {receipt.issuer_phone || "Não informado"}</span><span>Cidade: {receipt.city}</span><span>Destinatário: {receipt.recipient_email || "Não informado"}</span><span>Duas vias: {receipt.two_copies ? "Sim" : "Não"}</span></div></details>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2"><button type="button" onClick={() => previewReceipt(receipt)} disabled={busyReceiptId === receipt.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-white/5"><Eye size={16} />Visualizar</button><button type="button" onClick={() => downloadReceipt(receipt)} disabled={busyReceiptId === receipt.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-white/5"><Download size={16} />Baixar</button><button type="button" onClick={() => sendReceipt(receipt)} disabled={busyReceiptId === receipt.id} title="Enviar por e-mail" className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-2 text-sm text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"><Send size={16} />E-mail</button></div>
+                </article>)}</div>}
+              </section>;
+            })}</div>
+          )}
         </div>}
       </section>
+      {emailReceipt && <div role="dialog" aria-modal="true" aria-labelledby="email-receipt-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={(event) => { if (event.target === event.currentTarget && busyReceiptId !== emailReceipt.id) setEmailReceipt(null); }}>
+        <form onSubmit={confirmEmailReceipt} className="w-full max-w-md rounded-xl bg-[var(--bg-surface)] p-5 shadow-xl">
+          <header className="mb-4 flex items-center justify-between gap-3"><h2 id="email-receipt-title" className="text-lg font-semibold">Enviar recibo por e-mail</h2><button type="button" onClick={() => setEmailReceipt(null)} disabled={busyReceiptId === emailReceipt.id} aria-label="Fechar" className="rounded-lg p-2 hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-white/10"><X size={18} /></button></header>
+          <p className="mb-4 text-sm text-[var(--text-muted)]">Recibo {emailReceipt.receipt_number || `#${emailReceipt.id}`}</p>
+          {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{error}</p>}
+          <label htmlFor="receipt-recipient-email" className={labelClass}>E-mail do destinatário</label>
+          <input id="receipt-recipient-email" className={inputClass} type="email" autoFocus required maxLength={320} value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} />
+          <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={busyReceiptId === emailReceipt.id} onClick={() => setEmailReceipt(null)} className="rounded-lg border border-[var(--border-color)] px-4 py-2 text-sm disabled:opacity-50">Cancelar</button><button type="submit" disabled={busyReceiptId === emailReceipt.id || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim()) || recipientEmail.trim().length > 320} className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white hover:bg-purple-700 disabled:opacity-50"><Send size={16} />{busyReceiptId === emailReceipt.id ? "Enviando..." : "Enviar"}</button></div>
+        </form>
+      </div>}
       {preview && <div role="dialog" aria-modal="true" aria-label="Visualização do recibo" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-6" onClick={(event) => { if (event.target === event.currentTarget) setPreview(null); }}>
         <section className="flex h-[95vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-[var(--bg-surface)] shadow-xl">
           <header className="flex items-center justify-between gap-3 border-b border-[var(--border-color)] p-3 sm:p-4"><div><h2 className="font-semibold">Visualização do recibo</h2>{preview.simulated && <p className="text-sm font-medium text-amber-700 dark:text-amber-300">SIMULAÇÃO — arquivo sem validade oficial</p>}</div><div className="flex gap-2"><button type="button" onClick={() => previewFrame.current?.contentWindow?.print()} disabled={preview.simulated} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm disabled:opacity-50"><Printer size={16} />Imprimir</button><button type="button" onClick={() => setPreview(null)} aria-label="Fechar visualização" className="rounded-lg p-2 hover:bg-gray-100 dark:hover:bg-white/10"><X size={18} /></button></div></header>

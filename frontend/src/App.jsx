@@ -39,6 +39,15 @@ export default function App() {
   const [authView, setAuthView] = useState("login");
   const [activeTab, setActiveTab] = useState("alunos");
 
+  const [gmailCallbackStatus, setGmailCallbackStatus] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("gmail_connection");
+
+    return ["success", "failed", "error"].includes(status)
+      ? status
+      : null;
+  });
+
   const [theme, setTheme] = useState(() => {
     const savedTheme = localStorage.getItem("theme");
 
@@ -61,6 +70,22 @@ export default function App() {
 
     localStorage.setItem("theme", theme);
   }, [theme]);
+
+  // Trata o retorno da autorização Gmail.
+  useEffect(() => {
+    if (!gmailCallbackStatus) return;
+
+    setActiveTab("conta");
+
+    const url = new URL(window.location.href);
+    url.searchParams.delete("gmail_connection");
+
+    window.history.replaceState(
+      {},
+      document.title,
+      `${url.pathname}${url.search}${url.hash}`
+    );
+  }, [gmailCallbackStatus]);
 
   // Verifica a sessão ao carregar a aplicação.
   useEffect(() => {
@@ -196,7 +221,7 @@ export default function App() {
     setIsDemo(session.user?.isDemo === true);
     setCurrentUser(session.user ?? null);
     setProfessionalProfile(null);
-    setActiveTab("alunos");
+    setActiveTab(gmailCallbackStatus ? "conta" : "alunos");
     setIsAuthenticated(true);
   };
 
@@ -260,6 +285,10 @@ export default function App() {
       ...linkedUser,
       googleLinked: Boolean(linkedUser?.google_id),
     }));
+  }, []);
+
+  const handleGmailCallbackHandled = useCallback(() => {
+    setGmailCallbackStatus(null);
   }, []);
 
   const getTabClass = (tab) =>
@@ -443,6 +472,8 @@ export default function App() {
             user={currentUser}
             isDemo={isDemo}
             onGoogleLinked={handleGoogleLinked}
+            gmailCallbackStatus={gmailCallbackStatus}
+            onGmailCallbackHandled={handleGmailCallbackHandled}
           />
         )}
       </main>

@@ -59,17 +59,25 @@ export async function normalizeApiError(error) {
     }
     const publicAuthRequest = isPublicAuthRequest(error);
     return {
-      message: publicAuthRequest ? safeMessage || "Não foi possível autenticar. Confira os dados e tente novamente." : "Sua sessão expirou ou precisa ser renovada. Entre novamente.",
+      message: publicAuthRequest
+        ? safeMessage || "Não foi possível autenticar. Confira os dados e tente novamente."
+        : "Sua sessão expirou ou precisa ser renovada. Entre novamente.",
       requestId,
     };
   }
 
   if (status === 403) {
-    return { message: "Você não tem permissão para realizar esta operação.", requestId };
+    return {
+      message: safeMessage || "Você não tem permissão para realizar esta operação.",
+      requestId,
+    };
   }
 
   if (status === 429) {
-    return { message: "Você realizou muitas solicitações em pouco tempo. Aguarde e tente novamente.", requestId };
+    return {
+      message: safeMessage || "Você realizou muitas solicitações em pouco tempo. Aguarde e tente novamente.",
+      requestId,
+    };
   }
 
   if (status >= 500) {

@@ -123,4 +123,18 @@ export const receiptModel = {
 
     return result.rows[0] || null;
   },
+
+  async updateRecipientEmail(receiptId, userId, recipientEmail) {
+    const result = await pool.query(
+      `
+      UPDATE public.receipts
+      SET recipient_email = $1
+      WHERE id = $2 AND user_id = $3
+      RETURNING *;
+    `,
+      [recipientEmail, receiptId, userId],
+    );
+
+    return result.rows[0] || null;
+  },
 };

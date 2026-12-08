@@ -226,8 +226,13 @@ test("demo receipts are created and listed in memory, and email and PDF actions 
   assert.equal(created.data.payer_name, payload.payer_name);
   assert.equal((await demoApi.get("/receipts")).data.length, 1);
   assert.equal(
-    (await demoApi.post(`/receipts/${created.data.id}/email`)).data.message,
+    (await demoApi.post(`/receipts/${created.data.id}/email`, { recipient_email: "novo@example.test" })).data.message,
     "Envio de demonstração simulado; nenhum e-mail foi enviado.",
+  );
+  assert.equal((await demoApi.get(`/receipts/${created.data.id}`)).data.recipient_email, "novo@example.test");
+  await assert.rejects(
+    demoApi.post(`/receipts/${created.data.id}/email`, { recipient_email: "email-invalido" }),
+    /E-mail do destinatário inválido/,
   );
   const pdf = await demoApi.get(`/receipts/${created.data.id}/pdf`, { responseType: "blob" });
   assert.match(pdf.data.type, /text\/plain/);
