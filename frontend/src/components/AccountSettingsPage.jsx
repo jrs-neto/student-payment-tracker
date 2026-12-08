@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -19,6 +18,7 @@ import { authService } from "../services/authService";
 import { gmailConnectionService } from "../services/gmailConnectionService";
 import { reminderSettingsService } from "../services/reminderSettingsService";
 import { getApiErrorMessage } from "../services/apiError";
+import { notifications } from "../services/notifications";
 
 export default function AccountSettingsPage({
   user,
@@ -30,20 +30,17 @@ export default function AccountSettingsPage({
   const [password, setPassword] = useState("");
   const [linking, setLinking] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
 
   const [gmailConnection, setGmailConnection] = useState(null);
   const [loadingGmail, setLoadingGmail] = useState(true);
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [disconnectingGmail, setDisconnectingGmail] = useState(false);
   const [gmailError, setGmailError] = useState("");
-  const [gmailSuccess, setGmailSuccess] = useState("");
 
   const [reminderDays, setReminderDays] = useState(["7", "1"]);
   const [loadingReminderSettings, setLoadingReminderSettings] = useState(true);
   const [savingReminderSettings, setSavingReminderSettings] = useState(false);
   const [reminderError, setReminderError] = useState("");
-  const [reminderSuccess, setReminderSuccess] = useState("");
 
   const passwordRef = useRef("");
   const linkingRef = useRef(false);
@@ -92,10 +89,9 @@ export default function AccountSettingsPage({
 
       if (gmailCallbackStatus === "success") {
         if (result.connection?.connected) {
-          setGmailSuccess("Conta Gmail conectada com sucesso!");
+          notifications.success("Conta Gmail conectada com sucesso.");
           setGmailError("");
         } else {
-          setGmailSuccess("");
 
           if (!result.error) {
             setGmailError(
@@ -180,7 +176,6 @@ export default function AccountSettingsPage({
     if (linkingRef.current) return;
 
     setError("");
-    setSuccess("");
 
     const currentPassword = passwordRef.current;
 
@@ -198,7 +193,7 @@ export default function AccountSettingsPage({
 
       clearPassword();
       onGoogleLinked?.(result.user);
-      setSuccess(result.message || "Conta Google vinculada com sucesso.");
+      notifications.success(result.message || "Conta Google vinculada com sucesso.");
     } catch (requestError) {
       clearPassword();
       setError(await getApiErrorMessage(requestError));
@@ -212,21 +207,18 @@ export default function AccountSettingsPage({
     passwordRef.current = "";
     setPassword("");
     setError(message || "Não foi possível iniciar a autenticação Google.");
-    setSuccess("");
   }, []);
 
   function handlePasswordChange(event) {
     passwordRef.current = event.target.value;
     setPassword(event.target.value);
     setError("");
-    setSuccess("");
   }
 
   async function handleConnectGmail() {
     try {
       setConnectingGmail(true);
       setGmailError("");
-      setGmailSuccess("");
 
       const authorizationUrl =
         await gmailConnectionService.startAuthorization();
@@ -248,7 +240,6 @@ export default function AccountSettingsPage({
     try {
       setDisconnectingGmail(true);
       setGmailError("");
-      setGmailSuccess("");
 
       await gmailConnectionService.disconnect();
 
@@ -258,7 +249,7 @@ export default function AccountSettingsPage({
         created_at: null,
       });
 
-      setGmailSuccess("Conta Gmail desconectada com sucesso.");
+      notifications.success("Conta Gmail desconectada com sucesso.");
     } catch (requestError) {
       setGmailError(await getApiErrorMessage(requestError));
     } finally {
@@ -274,7 +265,6 @@ export default function AccountSettingsPage({
     );
 
     setReminderError("");
-    setReminderSuccess("");
   }
 
   function handleAddReminderDay() {
@@ -282,7 +272,6 @@ export default function AccountSettingsPage({
 
     setReminderDays((current) => [...current, ""]);
     setReminderError("");
-    setReminderSuccess("");
   }
 
   function handleRemoveReminderDay(index) {
@@ -293,14 +282,12 @@ export default function AccountSettingsPage({
     );
 
     setReminderError("");
-    setReminderSuccess("");
   }
 
   async function handleSaveReminderSettings(event) {
     event.preventDefault();
 
     setReminderError("");
-    setReminderSuccess("");
 
     const days = reminderDays.map((day) => Number(day));
 
@@ -335,7 +322,7 @@ export default function AccountSettingsPage({
         setReminderDays(days.map(String));
       }
 
-      setReminderSuccess("Prazos de lembrete salvos com sucesso.");
+      notifications.success("Prazos de lembrete salvos com sucesso.");
     } catch (requestError) {
       setReminderError(await getApiErrorMessage(requestError));
     } finally {
@@ -470,12 +457,6 @@ export default function AccountSettingsPage({
             </div>
           )}
 
-          {success && (
-            <div role="status" className="mt-4 flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300">
-              <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-              <span>{success}</span>
-            </div>
-          )}
         </section>
       </div>
 
@@ -576,12 +557,6 @@ export default function AccountSettingsPage({
           </div>
         )}
 
-        {gmailSuccess && (
-          <div role="status" className="mt-4 flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300">
-            <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-            <span>{gmailSuccess}</span>
-          </div>
-        )}
       </section>
 
       <section className="mt-5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 shadow-sm">
@@ -708,12 +683,6 @@ export default function AccountSettingsPage({
               </div>
             )}
 
-            {reminderSuccess && (
-              <div role="status" className="mt-4 flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300">
-                <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-                <span>{reminderSuccess}</span>
-              </div>
-            )}
           </form>
         )}
       </section>

@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+[data-sonner-toaster] {
+  --width: min(356px, calc(100vw - 2rem));
+  --normal-bg: var(--bg-surface);
+  --normal-border: var(--border-color);
+  --normal-text: var(--text-main);
+  z-index: 100;
+}
+
+[data-sonner-toast] {
+  font-family: inherit;
+  border-radius: 0.75rem;
+  box-shadow: 0 10px 30px rgb(17 24 39 / 16%);
+}
+
 @layer base {
   :root {
     --bg-main: #f9fafb;

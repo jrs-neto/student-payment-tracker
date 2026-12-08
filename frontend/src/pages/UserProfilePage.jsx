@@ -4,6 +4,7 @@ import api, { getApiErrorMessage } from "../services/api";
 import { getDemoApi } from "../services/demoDataApi";
 import UserAvatar from "../components/UserAvatar";
 import { getProfileValidationError } from "../services/profileValidation";
+import { notifications } from "../services/notifications";
 
 const EMPTY_PROFILE = {
   professional_name: "",
@@ -23,7 +24,6 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
   const [saving, setSaving] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (!profile) return;
@@ -43,13 +43,11 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: value }));
     setError("");
-    setNotice("");
   }
 
   async function saveProfile(event) {
     event.preventDefault();
     setError("");
-    setNotice("");
     const validationError = getProfileValidationError(form);
     if (validationError) {
       setError(validationError);
@@ -65,7 +63,7 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
         city: form.city.trim() || null,
       });
       onProfileUpdated(response.data);
-      setNotice("Perfil atualizado.");
+      notifications.success("Perfil atualizado.");
     } catch (requestError) {
       setError(await getApiErrorMessage(requestError));
     } finally {
@@ -78,7 +76,9 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
     event.target.value = "";
     if (!file) return;
     setError("");
-    setNotice("");
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+
     if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
       setError("Escolha uma imagem JPEG, PNG ou WebP.");
       return;
@@ -94,7 +94,6 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
   async function savePhoto() {
     if (!selectedPhoto) return;
     setError("");
-    setNotice("");
     setPhotoBusy(true);
     try {
       const response = await dataApi.put("/profile/avatar", selectedPhoto, {
@@ -103,7 +102,7 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
       onProfileUpdated(response.data);
       setSelectedPhoto(null);
       setPreviewUrl("");
-      setNotice("Foto de perfil atualizada.");
+      notifications.success("Foto de perfil atualizada.");
     } catch (requestError) {
       setError(await getApiErrorMessage(requestError));
     } finally {
@@ -119,12 +118,11 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
     }
     if (!profile?.has_avatar) return;
     setError("");
-    setNotice("");
     setPhotoBusy(true);
     try {
       await dataApi.delete("/profile/avatar");
       onProfileUpdated({ ...profile, has_avatar: false, avatar_url: null, avatar_updated_at: null });
-      setNotice("Foto de perfil removida.");
+      notifications.success("Foto de perfil removida.");
     } catch (requestError) {
       setError(await getApiErrorMessage(requestError));
     } finally {
@@ -179,7 +177,6 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
         <label className="block text-sm font-medium text-[var(--text-main)]">Cidade (opcional)<input className={inputClass} name="city" value={form.city} onChange={updateField} maxLength={150} autoComplete="address-level2" /></label>
 
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
-        {notice && <p role="status" className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300">{notice}</p>}
         <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-purple-700 disabled:opacity-60">{saving && <LoaderCircle size={16} className="animate-spin" />}Salvar perfil</button>
       </form>
     </section>

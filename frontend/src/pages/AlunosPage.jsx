@@ -12,6 +12,7 @@ import {
 import api, { getApiErrorMessage } from '../services/api';
 import AlunoModal from '../components/AlunoModal';
 import { getDemoApi } from '../services/demoDataApi';
+import { notifications } from '../services/notifications';
 
 export default function AlunosPage({ demoMode = false }) {
   const dataApi = demoMode ? getDemoApi(api) : api;
@@ -20,7 +21,6 @@ export default function AlunosPage({ demoMode = false }) {
   const [error, setError] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [alunoEmEdicao, setAlunoEmEdicao] = useState(null);
-  const [successMessage, setSuccessMessage] = useState(null);
   const [inactiveOpen, setInactiveOpen] = useState(false);
 
   async function fetchAlunos() {
@@ -57,9 +57,8 @@ export default function AlunosPage({ demoMode = false }) {
       const novoStatus = aluno.is_active === false ? true : false;
       await dataApi.patch(`/students/${aluno.id}/status`, { is_active: novoStatus });
       const statusTexto = novoStatus ? 'ativado' : 'inativado';
-      setSuccessMessage(`Aluno ${statusTexto} com sucesso!`);
-      fetchAlunos();
-      setTimeout(() => setSuccessMessage(null), 4000);
+      notifications.success(`Aluno ${statusTexto} com sucesso.`);
+      await fetchAlunos();
     } catch (err) {
       setError(await getApiErrorMessage(err));
     }
@@ -76,9 +75,8 @@ export default function AlunosPage({ demoMode = false }) {
   }
 
   function handleSuccessOperation(message) {
-    setSuccessMessage(message);
+    notifications.success(message);
     fetchAlunos();
-    setTimeout(() => setSuccessMessage(null), 4000);
   }
 
   function renderContactEmail(aluno) {
@@ -148,13 +146,6 @@ export default function AlunosPage({ demoMode = false }) {
             Novo Aluno
           </button>
         </header>
-
-        {/* Mensagem de Sucesso */}
-        {successMessage && (
-          <div className="bg-green-100 dark:bg-green-900/40 border border-green-400 dark:border-green-600 text-green-700 dark:text-green-300 px-4 py-3 rounded-lg mb-4 text-sm shadow-sm" role="alert">
-            {successMessage}
-          </div>
-        )}
 
         {/* Estado de Carregamento */}
         {loading && (

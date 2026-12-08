@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Eye, FileText, Printer, ReceiptText, Send, X } from "lucide-react";
 import api, { getApiErrorMessage } from "../services/api";
 import { getDemoApi } from "../services/demoDataApi";
+import { notifications } from "../services/notifications";
 import { validateBrazilianDocument } from "../services/receiptValidation";
 import { groupReceiptHistoryByIssueMonth, loadReceiptHistory, loadReceiptMonths, mergeReceiptHistory } from "../services/receiptPageData";
 import { createInitialReceiptPageUiState, receiptPageUiReducer } from "../services/receiptPageState";
@@ -68,7 +69,6 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
   const [error, setError] = useState("");
   const [monthsError, setMonthsError] = useState("");
   const [historyError, setHistoryError] = useState("");
-  const [notice, setNotice] = useState("");
   const [monthsRetry, setMonthsRetry] = useState(0);
   const [historyRetry, setHistoryRetry] = useState(0);
   const [preview, setPreview] = useState(null);
@@ -180,7 +180,6 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
-    setNotice("");
     if (linked && !selectedRecordId) {
       setError("Selecione uma mensalidade paga.");
       return;
@@ -226,7 +225,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
     try {
       const response = await dataApi.post("/receipts", payload);
       setHistory((current) => [response.data, ...current]);
-      setNotice(`Recibo ${response.data.receipt_number || `#${response.data.id}`} emitido com sucesso.`);
+      notifications.success(`Recibo ${response.data.receipt_number || `#${response.data.id}`} emitido com sucesso.`);
       dispatchUi({ type: "select-linked" });
       setSelectedRecordId("");
       setSelectedMonthId("");
@@ -254,7 +253,11 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      if (simulated) setNotice("Arquivo de demonstração baixado; não é um documento oficialmente emitido.");
+      if (simulated) {
+        notifications.warning("Arquivo de demonstração baixado; não é um documento oficialmente emitido.");
+      } else {
+        notifications.success("Recibo baixado com sucesso.");
+      }
     } catch (downloadError) {
       setError(await getApiErrorMessage(downloadError));
     } finally {
@@ -278,7 +281,6 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
 
   function sendReceipt(receipt) {
     setError("");
-    setNotice("");
     setEmailReceipt(receipt);
     setRecipientEmail(receipt.recipient_email || "");
   }
@@ -300,7 +302,6 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
     }
 
     setError("");
-    setNotice("");
     setBusyReceiptId(emailReceipt.id);
 
     try {
@@ -319,7 +320,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
         );
       }
 
-      setNotice(
+      notifications.success(
         response.data?.message || "Recibo enviado por e-mail.",
       );
 
@@ -349,7 +350,6 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
 
       {demoMode && <div className="mb-4 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900 dark:border-purple-800 dark:bg-purple-950/30 dark:text-purple-100">Recibos e envios são simulados e ficam apenas nesta sessão. Os arquivos baixados não têm validade oficial.</div>}
       {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{error}</div>}
-      {notice && <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-200">{notice}</div>}
 
       <section className="mb-8 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 shadow-sm sm:p-6">
         <h2 className="mb-4 text-lg font-semibold">Emitir recibo</h2>
