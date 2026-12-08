@@ -39,7 +39,6 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GMAIL_OAUTH_CLIENT_ID: ${{ (github.event_name == 'schedule' || inputs.mode == 'send') && secrets.GMAIL_OAUTH_CLIENT_ID || '' }}
       GMAIL_OAUTH_CLIENT_SECRET: ${{ (github.event_name == 'schedule' || inputs.mode == 'send') && secrets.GMAIL_OAUTH_CLIENT_SECRET || '' }}
-      GMAIL_OAUTH_REFRESH_TOKEN: ${{ (github.event_name == 'schedule' || inputs.mode == 'send') && secrets.GMAIL_OAUTH_REFRESH_TOKEN || '' }}
       REMINDER_MODE: ${{ github.event_name == 'schedule' && 'send' || inputs.mode || 'preview' }}
       ENABLE_EMAIL_SENDING: ${{ (github.event_name == 'schedule' && vars.MONTHLY_REMINDERS_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'send') }}
 
@@ -68,7 +67,7 @@ jobs:
           fi
 
           if [[ "$REMINDER_MODE" == "send" ]]; then
-            for name in GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CLIENT_SECRET GMAIL_OAUTH_REFRESH_TOKEN; do
+            for name in GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CLIENT_SECRET; do
               if [[ -z "${!name:-}" ]]; then
                 echo "::error::Required GitHub Secret is missing: $name"
                 exit 1
