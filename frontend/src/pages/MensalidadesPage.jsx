@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../services/api';
 import { getDemoApi } from '../services/demoDataApi';
+import { notifications } from '../services/notifications';
 
 const nomesMeses = {
   1: 'Janeiro',
@@ -60,7 +61,6 @@ export default function MensalidadesPage({ demoMode = false }) {
   // Estados para gerir a ação na tabela (pagamento ou exclusão)
   const [updatingRecordId, setUpdatingRecordId] = useState(null);
   const [updatingActionType, setUpdatingActionType] = useState(null); // 'payment' | 'delete'
-  const [actionMessage, setActionMessage] = useState(null);
   const [actionError, setActionError] = useState(null);
 
   // Estados para o formulário de cadastro de mensalidade
@@ -337,10 +337,7 @@ export default function MensalidadesPage({ demoMode = false }) {
         setNewDueDate('');
         setShowAddModal(false);
 
-        setActionMessage('Mensalidade cadastrada com sucesso.');
-        setTimeout(() => {
-          setActionMessage(null);
-        }, 4000);
+        notifications.success('Mensalidade cadastrada com sucesso.');
       }
     } catch (err) {
       const errorMessage = await getApiErrorMessage(err);
@@ -400,10 +397,7 @@ export default function MensalidadesPage({ demoMode = false }) {
         setEditAmount('');
         setEditDueDate('');
 
-        setActionMessage('Mensalidade atualizada com sucesso.');
-        setTimeout(() => {
-          setActionMessage(null);
-        }, 4000);
+        notifications.success('Mensalidade atualizada com sucesso.');
       }
     } catch (err) {
       const errorMessage = await getApiErrorMessage(err);
@@ -499,8 +493,7 @@ export default function MensalidadesPage({ demoMode = false }) {
           setExpandedYear(String(targetCreatedMonth.year));
         }
 
-        setActionMessage('Mês de referência criado e mensalidades copiadas com sucesso.');
-        setTimeout(() => { setActionMessage(null); }, 4000);
+        notifications.success('Mês de referência criado e mensalidades copiadas.');
       } catch (err) {
         const errorMessage = await getApiErrorMessage(err);
         setNewMonthError(errorMessage || 'Não foi possível copiar o mês. Verifique os dados e tente novamente.');
@@ -530,8 +523,7 @@ export default function MensalidadesPage({ demoMode = false }) {
           setExpandedYear(String(targetMonth.year));
         }
 
-        setActionMessage(`Competência de ${nomesMeses[tMonth]} de ${tYear} criada com sucesso.`);
-        setTimeout(() => { setActionMessage(null); }, 4000);
+        notifications.success(`Competência de ${nomesMeses[tMonth]} de ${tYear} criada.`);
       } catch (err) {
         const normalizedError = await getApiErrorMessage(err);
         setNewMonthError(normalizedError);
@@ -546,15 +538,11 @@ export default function MensalidadesPage({ demoMode = false }) {
 
     setIsDeletingMonth(true);
     setActionError(null);
-    setActionMessage(null);
 
     try {
       await dataApi.delete(`/months/${selectedMonth.id}`);
 
-      setActionMessage('Mês de referência e mensalidades excluídos com sucesso.');
-      setTimeout(() => {
-        setActionMessage(null);
-      }, 4000);
+      notifications.success('Mês de referência e mensalidades excluídos.');
 
       const monthsResponse = await dataApi.get('/months');
       const updatedMonths = Array.isArray(monthsResponse.data) ? monthsResponse.data : [];
@@ -602,7 +590,6 @@ export default function MensalidadesPage({ demoMode = false }) {
         total_paid: 0,
         total_pending: 0
       });
-      setActionMessage(null);
       setActionError(null);
     }
   }
@@ -619,7 +606,6 @@ export default function MensalidadesPage({ demoMode = false }) {
 
     setUpdatingRecordId(record.id);
     setUpdatingActionType('payment');
-    setActionMessage(null);
     setActionError(null);
 
     try {
@@ -630,15 +616,12 @@ export default function MensalidadesPage({ demoMode = false }) {
       if (selectedMonthIdRef.current === monthIdAtStart) {
         await fetchRecordsData(selectedMonth.id);
 
-        setActionMessage(
+        notifications.success(
           nextIsPaid
             ? `Mensalidade de ${record.student_name} marcada como paga com sucesso.`
             : `Mensalidade de ${record.student_name} marcada como pendente.`
         );
 
-        setTimeout(() => {
-          setActionMessage(null);
-        }, 4000);
       }
     } catch (err) {
       if (selectedMonthIdRef.current === monthIdAtStart) {
@@ -659,7 +642,6 @@ export default function MensalidadesPage({ demoMode = false }) {
     const monthIdAtStart = selectedMonthIdRef.current;
     setUpdatingRecordId(record.id);
     setUpdatingActionType('delete');
-    setActionMessage(null);
     setActionError(null);
 
     try {
@@ -668,10 +650,7 @@ export default function MensalidadesPage({ demoMode = false }) {
       if (selectedMonthIdRef.current === monthIdAtStart) {
         await fetchRecordsData(selectedMonthIdRef.current);
 
-        setActionMessage(`Mensalidade de ${record.student_name} excluída com sucesso.`);
-        setTimeout(() => {
-          setActionMessage(null);
-        }, 4000);
+        notifications.success(`Mensalidade de ${record.student_name} excluída.`);
       }
     } catch (err) {
       if (selectedMonthIdRef.current === monthIdAtStart) {
@@ -745,8 +724,8 @@ export default function MensalidadesPage({ demoMode = false }) {
                   type="button"
                   onClick={() => { setCreationMode('empty'); setNewMonthError(null); }}
                   className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-md text-sm font-semibold transition ${creationMode === 'empty'
-                      ? 'bg-white dark:bg-[#2d1f4e] text-blue-700 dark:text-[#8B5CF6] shadow-sm'
-                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                    ? 'bg-white dark:bg-[#2d1f4e] text-blue-700 dark:text-[#8B5CF6] shadow-sm'
+                    : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
                     }`}
                 >
                   <CalendarPlus size={15} />
@@ -757,8 +736,8 @@ export default function MensalidadesPage({ demoMode = false }) {
                   onClick={() => { setCreationMode('copy'); setNewMonthError(null); }}
                   disabled={months.length === 0}
                   className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-md text-sm font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed ${creationMode === 'copy'
-                      ? 'bg-white dark:bg-[#2d1f4e] text-blue-700 dark:text-[#8B5CF6] shadow-sm'
-                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                    ? 'bg-white dark:bg-[#2d1f4e] text-blue-700 dark:text-[#8B5CF6] shadow-sm'
+                    : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
                     }`}
                 >
                   <Copy size={15} />
@@ -1203,14 +1182,6 @@ export default function MensalidadesPage({ demoMode = false }) {
                     </div>
                   )}
 
-                  {/* Mensagens de feedback globais da ação */}
-                  {actionMessage && (
-                    <div className="bg-green-100 dark:bg-green-950/60 border border-green-400 dark:border-green-800 text-green-700 dark:text-green-300 px-4 py-3 rounded-lg mb-4 text-sm shadow-sm flex items-center gap-2" role="alert">
-                      <CheckCircle2 size={16} />
-                      <span className="block sm:inline">{actionMessage}</span>
-                    </div>
-                  )}
-
                   {actionError && (
                     <div className="bg-red-100 dark:bg-red-950/60 border border-red-400 dark:border-red-800 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg mb-4 text-sm shadow-sm flex items-center gap-2" role="alert">
                       <AlertCircle size={16} />
@@ -1394,7 +1365,7 @@ export default function MensalidadesPage({ demoMode = false }) {
                           <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
                             Total pendente
                           </span>
-                          <Clock className="text-amber-600 dark:text-amber-400" size5={20} />
+                          <Clock className="text-amber-600 dark:text-amber-400" size={20} />
                         </div>
                         <span className="text-2xl font-bold text-amber-700 dark:text-amber-300">
                           {formatCurrency(summary.total_pending)}
