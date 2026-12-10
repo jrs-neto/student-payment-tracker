@@ -21,7 +21,7 @@ test("perfil autenticado sempre usa o id do usuário e não devolve bytes da fot
   await withProfileDoubles({
     findByUserId: async (userId) => {
       requestedUserId = userId;
-      return { professional_name: "Nome Profissional", tax_document: null, phone: null, city: null, has_avatar: true, avatar_data: Buffer.from("private") };
+      return { professional_name: "Nome Profissional", tax_document: null, phone: null, city: null, institution_name: "Colégio Aurora", has_avatar: true, avatar_data: Buffer.from("private") };
     },
   }, async () => {
     let body;
@@ -31,6 +31,7 @@ test("perfil autenticado sempre usa o id do usuário e não devolve bytes da fot
     }, (error) => { throw error; });
     assert.equal(requestedUserId, 27);
     assert.equal(body.professional_name, "Nome Profissional");
+    assert.equal(body.institution_name, "Colégio Aurora");
     assert.equal(body.has_avatar, true);
     assert.equal(body.avatar_url, "/api/profile/avatar");
     assert.equal(Object.hasOwn(body, "avatar_data"), false);
@@ -46,15 +47,41 @@ test("perfil valida CPF/CNPJ e rejeita user_id ou campos não permitidos", async
     },
   }, async () => {
     await userProfileService.updateProfile(8, {
-      professional_name: "  Nome Completo  ", tax_document: "529.982.247-25", phone: "  " , city: "São Paulo",
+      professional_name: "  Nome Completo  ", tax_document: "529.982.247-25", phone: "  " , city: "São Paulo", institution_name: "  Escola Central  ",
     });
     assert.deepEqual(saved, {
       userId: 8,
-      patch: { professional_name: "Nome Completo", tax_document: "529.982.247-25", phone: null, city: "São Paulo" },
+      patch: { professional_name: "Nome Completo", tax_document: "529.982.247-25", phone: null, city: "São Paulo", institution_name: "Escola Central" },
     });
     await assert.rejects(userProfileService.updateProfile(8, { user_id: 9 }), (error) => error.status === 400);
+    await assert.rejects(userProfileService.updateProfile(8, { institution_name: "x".repeat(151) }), (error) => error.status === 400);
+    await assert.rejects(userProfileService.updateProfile(8, { institution_name: 42 }), (error) => error.status === 400);
     await assert.rejects(userProfileService.updateProfile(8, { tax_document: "111.111.111-11" }), (error) => error.status === 400);
   });
+});
+
+test("model persiste e recupera instituição usando exclusivamente o user_id autenticado", async () => {
+  const { userProfileModel } = await import("../../src/models/userProfileModel.js");
+  const statements = [];
+  const client = {
+    async query(sql, values) {
+      statements.push({ sql, values });
+      return { rows: [{ user_id: values[0], institution_name: "Escola Central" }] };
+    },
+  };
+
+  const saved = await userProfileModel.updateFields(27, { institution_name: "Escola Central" }, client);
+  assert.equal(saved.user_id, 27);
+  assert.equal(saved.institution_name, "Escola Central");
+  assert.match(statements[0].sql, /institution_name/);
+  assert.equal(statements[0].values[0], 27);
+  assert.equal(statements[0].values[5], "Escola Central");
+  assert.deepEqual(statements[0].values.slice(6), [false, false, false, false, true]);
+
+  const profile = await userProfileModel.findByUserId(27, client);
+  assert.equal(profile.user_id, 27);
+  assert.match(statements[1].sql, /WHERE user_id = \$1/);
+  assert.deepEqual(statements[1].values, [27]);
 });
 
 test("upload confirma conteúdo, normaliza para WebP e salva somente para o usuário autenticado", async () => {

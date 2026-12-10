@@ -18,6 +18,7 @@ const RECEIPT_FIELDS = new Set([
   "preposition",
   "description",
   "issuer_name",
+  "issuer_institution_name",
   "issuer_document",
   "issuer_phone",
   "city",
@@ -194,6 +195,7 @@ function normalizeReceipt(body) {
   }
 
   const phone = normalizeOptionalText(body.issuer_phone, "Telefone do emissor", 32);
+  const institutionName = normalizeOptionalText(body.issuer_institution_name, "Nome da escola ou instituição", 150);
   return {
     monthly_record_id: monthlyRecordId,
     amount_received: normalizeAmount(body.amount_received),
@@ -202,6 +204,7 @@ function normalizeReceipt(body) {
     preposition: body.preposition,
     description: requiredText(body.description, "Descrição", 10000),
     issuer_name: requiredText(body.issuer_name, "Nome do emissor", 150),
+    issuer_institution_name: institutionName,
     issuer_document: validateBrazilianDocument(body.issuer_document, "Documento do emissor"),
     issuer_phone: phone,
     city: requiredText(body.city, "Cidade", 150),

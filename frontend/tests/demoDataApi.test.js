@@ -212,6 +212,7 @@ test("demo receipts are created and listed in memory, and email and PDF actions 
     preposition: "à",
     description: "Mensalidade de novembro",
     issuer_name: "Conta Demo",
+    issuer_institution_name: "Escola de Demonstração",
     issuer_document: null,
     issuer_phone: null,
     city: "São Paulo",
@@ -224,6 +225,9 @@ test("demo receipts are created and listed in memory, and email and PDF actions 
   const created = await demoApi.post("/receipts", payload);
   assert.equal(created.status, 201);
   assert.equal(created.data.payer_name, payload.payer_name);
+  assert.equal(created.data.issuer_institution_name, "Escola de Demonstração");
+  await demoApi.patch("/profile", { institution_name: "Outra escola" });
+  assert.equal((await demoApi.get(`/receipts/${created.data.id}`)).data.issuer_institution_name, "Escola de Demonstração");
   assert.equal((await demoApi.get("/receipts")).data.length, 1);
   assert.equal(
     (await demoApi.post(`/receipts/${created.data.id}/email`, { recipient_email: "novo@example.test" })).data.message,
@@ -307,8 +311,10 @@ test("demo profile and avatar remain in memory and reset without forwarding writ
     tax_document: null,
     phone: null,
     city: "Recife",
+    institution_name: "Colégio Recife",
   });
   assert.equal(updated.data.city, "Recife");
+  assert.equal(updated.data.institution_name, "Colégio Recife");
 
   const image = new Blob(["demo image"], { type: "image/png" });
   const savedAvatar = await demoApi.put("/profile/avatar", image);

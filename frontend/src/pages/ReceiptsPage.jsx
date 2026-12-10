@@ -42,6 +42,7 @@ const emptyForm = () => ({
   preposition: "à",
   description: "Aulas de inglês",
   issuer_name: "",
+  issuer_institution_name: "",
   issuer_document: "",
   issuer_phone: "",
   city: "",
@@ -216,6 +217,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
       payer_document: form.payer_document.trim() || null,
       description: form.description.trim(),
       issuer_name: form.issuer_name.trim(),
+      issuer_institution_name: form.issuer_institution_name.trim() || null,
       issuer_document: form.issuer_document.trim() || null,
       issuer_phone: form.issuer_phone.trim() || null,
       city: form.city.trim(),
@@ -373,6 +375,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
           <label><span className={labelClass}>Preposição</span><select className={inputClass} name="preposition" value={form.preposition} onChange={updateField}>{PREPOSITIONS.map((option) => <option key={option}>{option}</option>)}</select></label>
           <label className="sm:col-span-2"><span className={labelClass}>Descrição do referente</span><input className={inputClass} name="description" value={form.description} onChange={updateField} maxLength={10000} required /></label>
           <label><span className={labelClass}>Nome do emissor</span><input className={inputClass} name="issuer_name" value={form.issuer_name} onChange={updateField} maxLength={150} required /></label>
+          <label><span className={labelClass}>Nome da escola ou instituição (opcional)</span><input className={inputClass} name="issuer_institution_name" value={form.issuer_institution_name} onChange={updateField} maxLength={150} /></label>
           <label><span className={labelClass}>CPF/CNPJ do emissor (opcional)</span><input className={inputClass} name="issuer_document" value={form.issuer_document} onChange={updateField} maxLength={18} /></label>
           <label><span className={labelClass}>Telefone do emissor (opcional)</span><input className={inputClass} name="issuer_phone" value={form.issuer_phone} onChange={updateField} maxLength={32} /></label>
           <label><span className={labelClass}>Cidade</span><input className={inputClass} name="city" value={form.city} onChange={updateField} maxLength={150} required /></label>
@@ -416,7 +419,20 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
                 </button>
                 {groupOpen && <div className="space-y-3 border-t border-[var(--border-color)] p-3">{group.receipts.map((receipt) => <article key={receipt.id} className="flex flex-col gap-3 rounded-lg border border-[var(--border-color)] p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 flex-1"><p className="font-semibold">{receipt.receipt_number || `Recibo #${receipt.id}`} · {formatMoney(receipt.amount_received)}</p><p className="mt-1 truncate text-sm text-[var(--text-muted)]">Pagador: {receipt.payer_name} · {receipt.description}</p><p className="mt-1 text-xs text-[var(--text-muted)]">Data: {receipt.payment_date?.slice(0, 10)} · {receipt.payment_method}{receipt.monthly_record_id ? " · Vinculado a mensalidade" : " · Independente"}</p>
-                    <details className="mt-2 text-xs text-[var(--text-muted)]"><summary className="w-fit cursor-pointer font-medium">Ver dados do recibo</summary><div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2"><span>Documento do pagador: {receipt.payer_document || "Não informado"}</span><span>Preposição: {receipt.preposition}</span><span>Emissor: {receipt.issuer_name}</span><span>Documento do emissor: {receipt.issuer_document || "Não informado"}</span><span>Telefone: {receipt.issuer_phone || "Não informado"}</span><span>Cidade: {receipt.city}</span><span>Destinatário: {receipt.recipient_email || "Não informado"}</span><span>Duas vias: {receipt.two_copies ? "Sim" : "Não"}</span></div></details>
+                    <details className="mt-2 text-xs text-[var(--text-muted)]">
+                      <summary className="w-fit cursor-pointer font-medium">Ver dados do recibo</summary>
+                      <div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                        <span>Documento do pagador: {receipt.payer_document || "Não informado"}</span>
+                        <span>Preposição: {receipt.preposition}</span>
+                        <span>Emissor: {receipt.issuer_name}</span>
+                        <span>Escola ou instituição: {receipt.issuer_institution_name || "Não informada"}</span>
+                        <span>Documento do emissor: {receipt.issuer_document || "Não informado"}</span>
+                        <span>Telefone: {receipt.issuer_phone || "Não informado"}</span>
+                        <span>Cidade: {receipt.city}</span>
+                        <span>Destinatário: {receipt.recipient_email || "Não informado"}</span>
+                        <span>Duas vias: {receipt.two_copies ? "Sim" : "Não"}</span>
+                      </div>
+                    </details>
                   </div>
                   <div className="flex shrink-0 flex-wrap gap-2"><button type="button" onClick={() => previewReceipt(receipt)} disabled={busyReceiptId === receipt.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-white/5"><Eye size={16} />Visualizar</button><button type="button" onClick={() => downloadReceipt(receipt)} disabled={busyReceiptId === receipt.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-white/5"><Download size={16} />Baixar</button><button type="button" onClick={() => sendReceipt(receipt)} disabled={busyReceiptId === receipt.id} title="Enviar por e-mail" className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-2 text-sm text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"><Send size={16} />E-mail</button></div>
                 </article>)}</div>}

@@ -7,7 +7,7 @@ const MAX_INPUT_PIXELS = 25_000_000;
 const MAX_INPUT_DIMENSION = 8000;
 const OUTPUT_MIME_TYPE = "image/webp";
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const PROFILE_FIELDS = new Set(["professional_name", "tax_document", "phone", "city"]);
+const PROFILE_FIELDS = new Set(["professional_name", "tax_document", "phone", "city", "institution_name"]);
 
 function createSafeError(message, status) {
   const error = new Error(message);
@@ -36,6 +36,7 @@ function serializeProfile(profile) {
     tax_document: profile?.tax_document ?? null,
     phone: profile?.phone ?? null,
     city: profile?.city ?? null,
+    institution_name: profile?.institution_name ?? null,
     has_avatar: profile?.has_avatar === true,
     avatar_url: profile?.has_avatar === true ? "/api/profile/avatar" : null,
     avatar_updated_at: profile?.avatar_updated_at ?? null,
@@ -104,6 +105,9 @@ export const userProfileService = {
     }
     if (Object.hasOwn(body, "phone")) patch.phone = optionalText(body.phone, "Telefone", 32);
     if (Object.hasOwn(body, "city")) patch.city = optionalText(body.city, "Cidade", 150);
+    if (Object.hasOwn(body, "institution_name")) {
+      patch.institution_name = optionalText(body.institution_name, "Nome da escola ou instituição", 150);
+    }
 
     return serializeProfile(await userProfileModel.updateFields(userId, patch));
   },

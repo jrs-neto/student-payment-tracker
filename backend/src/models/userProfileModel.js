@@ -1,6 +1,6 @@
 import pool from "../config/database.js";
 
-const PROFILE_FIELDS = ["professional_name", "tax_document", "phone", "city"];
+const PROFILE_FIELDS = ["professional_name", "tax_document", "phone", "city", "institution_name"];
 
 function profileSelect() {
   return `
@@ -9,6 +9,7 @@ function profileSelect() {
     tax_document,
     phone,
     city,
+    institution_name,
     avatar_data IS NOT NULL AS has_avatar,
     updated_at,
     CASE WHEN avatar_data IS NULL THEN NULL ELSE updated_at END AS avatar_updated_at
@@ -29,13 +30,14 @@ export const userProfileModel = {
     const supplied = PROFILE_FIELDS.map((field) => Object.hasOwn(patch, field));
     const result = await client.query(
       `
-        INSERT INTO public.user_profiles (user_id, professional_name, tax_document, phone, city)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO public.user_profiles (user_id, professional_name, tax_document, phone, city, institution_name)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (user_id) DO UPDATE SET
-          professional_name = CASE WHEN $6 THEN EXCLUDED.professional_name ELSE user_profiles.professional_name END,
-          tax_document = CASE WHEN $7 THEN EXCLUDED.tax_document ELSE user_profiles.tax_document END,
-          phone = CASE WHEN $8 THEN EXCLUDED.phone ELSE user_profiles.phone END,
-          city = CASE WHEN $9 THEN EXCLUDED.city ELSE user_profiles.city END,
+          professional_name = CASE WHEN $7 THEN EXCLUDED.professional_name ELSE user_profiles.professional_name END,
+          tax_document = CASE WHEN $8 THEN EXCLUDED.tax_document ELSE user_profiles.tax_document END,
+          phone = CASE WHEN $9 THEN EXCLUDED.phone ELSE user_profiles.phone END,
+          city = CASE WHEN $10 THEN EXCLUDED.city ELSE user_profiles.city END,
+          institution_name = CASE WHEN $11 THEN EXCLUDED.institution_name ELSE user_profiles.institution_name END,
           updated_at = CURRENT_TIMESTAMP
         RETURNING ${profileSelect()};
       `,

@@ -13,6 +13,11 @@ export function getProfileValidationError(profile) {
     return "A cidade deve ter no máximo 150 caracteres.";
   }
 
+  const institutionName = profile.institution_name ?? "";
+  if (typeof institutionName !== "string" || institutionName.trim().length > 150) {
+    return "O nome da escola ou instituição deve ter no máximo 150 caracteres.";
+  }
+
   const taxDocument = profile.tax_document;
 
   // O documento fiscal é opcional.

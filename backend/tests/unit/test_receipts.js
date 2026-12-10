@@ -85,6 +85,47 @@ test("preserva integralmente o nome Unicode do emissor no snapshot emitido", asy
   });
 });
 
+test("salva o nome da instituição no snapshot sem depender de alterações futuras no perfil", async () => {
+  let profileInstitution = "Escola da Serra";
+  await withServiceDoubles({}, async () => {
+    const result = await receiptService.createReceipt({
+      ...validReceipt,
+      issuer_institution_name: profileInstitution,
+    }, 42);
+    profileInstitution = "Instituto Novo";
+    assert.equal(result.issuer_institution_name, "Escola da Serra");
+    assert.equal(profileInstitution, "Instituto Novo");
+  });
+});
+
+test("valida nome de instituição opcional e limite de 150 caracteres no recibo", async () => {
+  await withServiceDoubles({}, async () => {
+    const blank = await receiptService.createReceipt({ ...validReceipt, issuer_institution_name: "  " }, 42);
+    assert.equal(blank.issuer_institution_name, null);
+    await assert.rejects(
+      receiptService.createReceipt({ ...validReceipt, issuer_institution_name: "x".repeat(151) }, 42),
+      (error) => error.status === 400,
+    );
+  });
+});
+
+test("modelo inclui instituição no INSERT e salva o valor recebido no snapshot", async () => {
+  let captured;
+  const fakeClient = {
+    async query(sql, values) {
+      captured = { sql, values };
+      return { rows: [{ issuer_institution_name: values[9] }] };
+    },
+  };
+  const receipt = await receiptModel.create(fakeClient, {
+    ...validReceipt,
+    issuer_institution_name: "Escola Central",
+  }, 42, 7);
+  assert.match(captured.sql, /issuer_institution_name/);
+  assert.equal(captured.values[9], "Escola Central");
+  assert.equal(receipt.issuer_institution_name, "Escola Central");
+});
+
 test("emite recibo vinculado somente quando a mensalidade está paga", async () => {
   await withServiceDoubles({ record: { id: 91, is_paid: true } }, async () => {
     const result = await receiptService.createReceipt({ ...validReceipt, monthly_record_id: 91 }, 42);

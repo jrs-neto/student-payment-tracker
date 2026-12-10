@@ -5,6 +5,7 @@ import pool from "../../src/config/database.js";
 import { gmailService } from "../../src/services/gmailService.js";
 import { receiptDeliveryService } from "../../src/services/receiptDeliveryService.js";
 import { receiptService } from "../../src/services/receiptService.js";
+import { userProfileService } from "../../src/services/userProfileService.js";
 
 const EXPECTED_DATABASE = "student_payment_tracker_test";
 const runId = randomUUID();
@@ -62,10 +63,10 @@ async function createUser(label) {
 async function createMonthlyRecord(userId, { paid, label }) {
   const suffix = `${runId}-${label}`;
   const [{ rows: students }, { rows: months }] = await Promise.all([
-    pool.query(
-      `INSERT INTO public.students (name, user_id) VALUES ($1, $2) RETURNING id`,
-      [`Receipt student ${suffix}`, userId],
-    ),
+    pool.query(`INSERT INTO public.students (name, user_id) VALUES ($1, $2) RETURNING id`, [
+      `Receipt student ${suffix}`,
+      userId,
+    ]),
     pool.query(
       `INSERT INTO public.reference_months (year, month, user_id)
        VALUES (2026, 1, $1)
@@ -128,6 +129,20 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
     return;
   }
 
+  const snapshotColumns = await pool.query(`
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND (table_name, column_name) IN (
+        ('user_profiles', 'institution_name'),
+        ('receipts', 'issuer_institution_name')
+      )
+  `);
+  if (snapshotColumns.rows.length !== 2) {
+    t.skip("migration V13 ausente; não aplicar migration automaticamente");
+    return;
+  }
+
   t.after(async () => {
     await cleanup();
     await pool.end();
@@ -139,11 +154,22 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
   const pendingRecordId = await createMonthlyRecord(ownerId, { paid: false, label: "pending" });
   const otherOwnerRecordId = await createMonthlyRecord(otherOwnerId, { paid: true, label: "other" });
 
+  await t.test("persiste snapshot institucional sem acompanhar alterações posteriores do perfil", async () => {
+    await userProfileService.updateProfile(ownerId, { institution_name: "Colégio Horizonte" });
+    const receipt = await receiptService.createReceipt(
+      receiptInput({ issuer_institution_name: "Colégio Horizonte" }),
+      ownerId,
+    );
+    await userProfileService.updateProfile(ownerId, { institution_name: "Instituto Novo" });
+    const historicalReceipt = await receiptService.getReceipt(String(receipt.id), ownerId);
+    assert.equal(historicalReceipt.issuer_institution_name, "Colégio Horizonte");
+  });
+
   await t.test("emite recibo independente e mantém sequência por usuário", async () => {
     const first = await receiptService.createReceipt(receiptInput(), ownerId);
     const second = await receiptService.createReceipt(receiptInput({ amount_received: "80.00" }), ownerId);
-    assert.equal(Number(first.receipt_number), 1);
-    assert.equal(Number(second.receipt_number), 2);
+
+    assert.equal(Number(second.receipt_number), Number(first.receipt_number) + 1);
     assert.equal(first.monthly_record_id, null);
   });
 
@@ -206,7 +232,11 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
 
   await t.test("atualiza apenas o destinatário e impede alteração por outro usuário", async () => {
     const receipt = await receiptService.createReceipt(receiptInput(), ownerId);
-    const changed = await receiptService.updateRecipientEmail(String(receipt.id), ownerId, "novo.destinatario@example.test");
+    const changed = await receiptService.updateRecipientEmail(
+      String(receipt.id),
+      ownerId,
+      "novo.destinatario@example.test",
+    );
     assert.equal(changed.recipient_email, "novo.destinatario@example.test");
     for (const [key, value] of Object.entries(receipt)) {
       if (key !== "recipient_email") assert.deepEqual(changed[key], value, `campo ${key} foi alterado`);
@@ -215,7 +245,10 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
       receiptService.updateRecipientEmail(String(receipt.id), otherOwnerId, "intruso@example.test"),
       (error) => error.status === 404,
     );
-    assert.equal((await receiptService.getReceipt(String(receipt.id), ownerId)).recipient_email, "novo.destinatario@example.test");
+    assert.equal(
+      (await receiptService.getReceipt(String(receipt.id), ownerId)).recipient_email,
+      "novo.destinatario@example.test",
+    );
   });
 
   await t.test("gera e envia PDF do snapshot sem permitir acesso cruzado ou alterar o recibo", async () => {
@@ -255,5 +288,7 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
 });
 
 test.after(async () => {
-  try { await pool.end(); } catch {}
+  try {
+    await pool.end();
+  } catch {}
 });
