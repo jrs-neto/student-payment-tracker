@@ -125,6 +125,9 @@ function renderCopy(doc, receipt, copyLabel) {
   addField(doc, "Forma de pagamento", receipt.payment_method);
 
   addField(doc, "Beneficiário / emissor", receipt.issuer_name);
+  if (typeof receipt.issuer_institution_name === "string" && receipt.issuer_institution_name.trim()) {
+    addField(doc, "Escola ou instituição", receipt.issuer_institution_name.trim());
+  }
   if (receipt.issuer_document) addField(doc, "CPF/CNPJ do emissor", receipt.issuer_document);
   if (receipt.issuer_phone) addField(doc, "Telefone", receipt.issuer_phone);
 

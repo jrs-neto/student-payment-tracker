@@ -18,7 +18,13 @@ test("cabeçalho usa somente nome e sobrenome e recorre ao nome da conta", () =>
 });
 
 test("campos do emissor são preenchidos sem sobrescrever campos editados", () => {
-  const current = { issuer_name: "Nome da Conta", issuer_document: "manual", issuer_phone: "", city: "" };
+  const current = {
+    issuer_name: "Nome da Conta",
+    issuer_document: "manual",
+    issuer_phone: "",
+    city: "",
+    issuer_institution_name: "Manual",
+  };
   const next = mergeIssuerProfileValues(
     current,
     {
@@ -26,15 +32,39 @@ test("campos do emissor são preenchidos sem sobrescrever campos editados", () =
       tax_document: "perfil",
       phone: "123",
       city: "Recife",
+      institution_name: "Escola Exemplo",
     },
     "Nome da Conta",
-    new Set(["issuer_document"]),
+    new Set(["issuer_document", "issuer_institution_name"]),
   );
   assert.deepEqual(next, {
     issuer_name: "Nome Profissional",
     issuer_document: "manual",
     issuer_phone: "123",
     city: "Recife",
+    issuer_institution_name: "Manual",
+  });
+});
+
+test("preenche escola do perfil no emissor sem afetar os outros campos", () => {
+  const next = mergeIssuerProfileValues(
+    { issuer_name: "", issuer_document: "", issuer_phone: "", city: "", issuer_institution_name: "" },
+    {
+      professional_name: "Nome Profissional",
+      tax_document: "529.982.247-25",
+      phone: "123",
+      city: "Recife",
+      institution_name: "Colégio Aurora",
+    },
+    "Nome da Conta",
+    new Set(),
+  );
+  assert.deepEqual(next, {
+    issuer_name: "Nome Profissional",
+    issuer_document: "529.982.247-25",
+    issuer_phone: "123",
+    city: "Recife",
+    issuer_institution_name: "Colégio Aurora",
   });
 });
 
@@ -90,6 +120,15 @@ test("validação do perfil permite documento fiscal vazio e valida quando preen
   );
 });
 
+test("validação permite nome institucional vazio e limita a 150 caracteres", () => {
+  const profile = { professional_name: "", tax_document: "", phone: "", city: "", institution_name: "" };
+  assert.equal(getProfileValidationError(profile), null);
+  assert.match(
+    getProfileValidationError({ ...profile, institution_name: "x".repeat(151) }),
+    /escola ou instituição.*150 caracteres/i,
+  );
+});
+
 test("menu fecha por clique fora ou Escape, sem fechar ao clicar dentro", () => {
   const inside = {};
   const outside = {};
@@ -137,4 +176,33 @@ test("menu navega pelos itens com setas, Home e End", () => {
   assert.equal(getMenuFocusIndex("Home", 2, 3), 0);
   assert.equal(getMenuFocusIndex("End", 0, 3), 2);
   assert.equal(getMenuFocusIndex("Tab", 1, 3), 1);
+});
+
+test("limpa campos não editados quando os valores do perfil ficam vazios", () => {
+  const next = mergeIssuerProfileValues(
+    {
+      issuer_name: "Nome antigo",
+      issuer_document: "Documento antigo",
+      issuer_phone: "Telefone antigo",
+      city: "Cidade antiga",
+      issuer_institution_name: "Escola antiga",
+    },
+    {
+      professional_name: "",
+      tax_document: "",
+      phone: "",
+      city: "",
+      institution_name: "",
+    },
+    "Nome da Conta",
+    new Set(["issuer_document"]),
+  );
+
+  assert.deepEqual(next, {
+    issuer_name: "Nome da Conta",
+    issuer_document: "Documento antigo",
+    issuer_phone: "",
+    city: "",
+    issuer_institution_name: "",
+  });
 });

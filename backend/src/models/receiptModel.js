@@ -59,6 +59,7 @@ export const receiptModel = {
         preposition,
         description,
         issuer_name,
+        issuer_institution_name,
         issuer_document,
         issuer_phone,
         city,
@@ -69,7 +70,7 @@ export const receiptModel = {
       )
       VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13, $14, $15, $16
+        $9, $10, $11, $12, $13, $14, $15, $16, $17
       )
       RETURNING *;
     `,
@@ -83,6 +84,7 @@ export const receiptModel = {
         receipt.preposition,
         receipt.description,
         receipt.issuer_name,
+        receipt.issuer_institution_name,
         receipt.issuer_document,
         receipt.issuer_phone,
         receipt.city,

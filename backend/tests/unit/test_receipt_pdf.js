@@ -11,6 +11,7 @@ const sampleReceipt = {
   preposition: "à",
   description: "mensalidade de março",
   issuer_name: "José Exemplo",
+  issuer_institution_name: "Escola Horizonte",
   issuer_document: "12.ABC.345/01DE-35",
   issuer_phone: "+55 11 99999-0000",
   city: "São Paulo",
@@ -91,6 +92,8 @@ test("gera PDF válido de uma via com snapshot formatado e nome seguro", async (
   assert.ok(hasPdfText(buffer, "1.234,56"));
   assert.ok(hasPdfText(buffer, "Referente à mensalidade de março"));
   assert.ok(hasPdfText(buffer, "José Exemplo"));
+  assert.ok(hasPdfText(buffer, "Escola ou instituição"));
+  assert.ok(hasPdfText(buffer, "Escola Horizonte"));
   assert.ok(hasPdfText(buffer, "mil duzentos e trinta e quatro reais e cinquenta e seis centavos"));
   assert.ok(hasPdfText(buffer, "Assinatura do emissor"));
   assert.ok(hasPdfText(buffer, "12.ABC.345/01DE-35"));
@@ -124,6 +127,15 @@ test("omite documentos e telefone quando não estão no snapshot", async () => {
   assert.ok(!hasRepeatedPdfText(buffer, "CPF/CNPJ do pagador", 1));
   assert.ok(!hasRepeatedPdfText(buffer, "CPF/CNPJ do emissor", 1));
   assert.ok(!hasRepeatedPdfText(buffer, "Telefone", 1));
+});
+
+test("omite nome de instituição vazio e o espaço correspondente no PDF", async () => {
+  const { buffer } = await receiptPdfService.generateReceiptPdf({
+    ...sampleReceipt,
+    issuer_institution_name: "   ",
+  });
+  assert.ok(!hasRepeatedPdfText(buffer, "Escola ou instituição", 1));
+  assert.ok(!hasRepeatedPdfText(buffer, "Escola Horizonte", 1));
 });
 
 test("gera duas vias idênticas em páginas A4 separadas", async () => {

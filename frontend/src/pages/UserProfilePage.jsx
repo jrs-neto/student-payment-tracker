@@ -11,6 +11,7 @@ const EMPTY_PROFILE = {
   tax_document: "",
   phone: "",
   city: "",
+  institution_name: "",
   has_avatar: false,
 };
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -32,6 +33,7 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
       tax_document: profile.tax_document || "",
       phone: profile.phone || "",
       city: profile.city || "",
+      institution_name: profile.institution_name || "",
     });
   }, [profile]);
 
@@ -61,6 +63,7 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
         tax_document: form.tax_document.trim() || null,
         phone: form.phone.trim() || null,
         city: form.city.trim() || null,
+        institution_name: form.institution_name.trim() || null,
       });
       onProfileUpdated(response.data);
       notifications.success("Perfil atualizado.");
@@ -175,6 +178,7 @@ export default function UserProfilePage({ user, profile, profileLoading, profile
           <label className="block text-sm font-medium text-[var(--text-main)]">Telefone (opcional)<input className={inputClass} name="phone" value={form.phone} onChange={updateField} maxLength={32} autoComplete="tel" /></label>
         </div>
         <label className="block text-sm font-medium text-[var(--text-main)]">Cidade (opcional)<input className={inputClass} name="city" value={form.city} onChange={updateField} maxLength={150} autoComplete="address-level2" /></label>
+        <label className="block text-sm font-medium text-[var(--text-main)]">Nome da escola ou instituição (opcional)<input className={inputClass} name="institution_name" value={form.institution_name} onChange={updateField} maxLength={150} autoComplete="organization" /></label>
 
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
         <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-purple-700 disabled:opacity-60">{saving && <LoaderCircle size={16} className="animate-spin" />}Salvar perfil</button>

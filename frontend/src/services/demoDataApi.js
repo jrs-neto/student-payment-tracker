@@ -56,6 +56,7 @@ export function createDemoApi(sourceApi) {
     tax_document: null,
     phone: null,
     city: null,
+    institution_name: null,
     has_avatar: false,
     avatar_url: null,
     avatar_updated_at: null,
@@ -170,6 +171,10 @@ export function createDemoApi(sourceApi) {
       if (!validateBrazilianDocument(payload.issuer_document)) {
         throw demoError("Documento do emissor deve ser um CPF ou CNPJ válido.");
       }
+      if (payload.issuer_institution_name != null
+        && (typeof payload.issuer_institution_name !== "string" || payload.issuer_institution_name.trim().length > 150)) {
+        throw demoError("Nome da escola ou instituição inválido.");
+      }
       if (payload.monthly_record_id != null) {
         const record = await findRecord(Number(payload.monthly_record_id));
         if (!record) throw demoError("Mensalidade não encontrada.", 404);
@@ -186,6 +191,9 @@ export function createDemoApi(sourceApi) {
         ...clone(payload),
         payer_document: normalizeBrazilianDocument(payload.payer_document),
         issuer_document: normalizeBrazilianDocument(payload.issuer_document),
+        issuer_institution_name: typeof payload.issuer_institution_name === "string"
+          ? payload.issuer_institution_name.trim() || null
+          : null,
         monthly_record_id: payload.monthly_record_id ?? null,
         created_at: new Date().toISOString(),
       };
@@ -433,9 +441,13 @@ export function createDemoApi(sourceApi) {
 
   async function patch(path, payload = {}) {
     if (path === "/profile") {
-      const allowedKeys = new Set(["professional_name", "tax_document", "phone", "city"]);
+      const allowedKeys = new Set(["professional_name", "tax_document", "phone", "city", "institution_name"]);
       if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).some((key) => !allowedKeys.has(key))) {
         throw demoError("Dados de perfil inválidos.", 400);
+      }
+      if (payload.institution_name != null
+        && (typeof payload.institution_name !== "string" || payload.institution_name.trim().length > 150)) {
+        throw demoError("Nome da escola ou instituição inválido.");
       }
       profile = { ...profile, ...clone(payload) };
       return { data: clone(profile) };
@@ -570,6 +582,7 @@ export function createDemoApi(sourceApi) {
         tax_document: null,
         phone: null,
         city: null,
+        institution_name: null,
         has_avatar: false,
         avatar_url: null,
         avatar_updated_at: null,
