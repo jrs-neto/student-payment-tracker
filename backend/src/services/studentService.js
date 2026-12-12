@@ -1,4 +1,5 @@
 import { studentModel } from "../models/studentModel.js";
+import { validateBrazilianDocument } from "./receiptService.js";
 
 // Validação do ID do usuário autenticado
 const validateUserId = (userId) => {
@@ -61,15 +62,31 @@ const processEmail = (email, fieldName) => {
   return trimmed.toLowerCase();
 };
 
+const processDocument = (document, fieldName) => {
+  if (document === undefined || document === null) return null;
+
+  if (typeof document !== "string" || document.length > 32 || !/^[A-Za-z0-9./\-\s]*$/.test(document)) {
+    const error = createSafeError(`O campo ${fieldName} deve conter um CPF ou CNPJ válido.`);
+    error.status = 400;
+    throw error;
+  }
+
+  const normalized = document.replace(/[./\-\s]/g, "").toUpperCase();
+
+  if (!normalized) return null;
+
+  return validateBrazilianDocument(normalized, fieldName);
+};
+
 export const studentService = {
   async createStudent(body, userId) {
     validateUserId(userId);
 
-    const allowedKeys = ["name", "guardian_name", "guardian_email", "email"];
+    const allowedKeys = ["name", "guardian_name", "guardian_email", "email", "student_document", "guardian_document"];
 
     if (!validateAllowedKeys(body, allowedKeys)) {
       const error = createSafeError(
-        "Payload inválido. O corpo da requisição deve conter apenas name, guardian_name, guardian_email e email.",
+        "Payload inválido. O corpo da requisição deve conter apenas name, guardian_name, guardian_email, email, student_document e guardian_document.",
       );
       error.status = 400;
       throw error;
@@ -105,6 +122,8 @@ export const studentService = {
         guardian_name: processedGuardianName,
         guardian_email: processedGuardianEmail,
         email: processedEmail,
+        student_document: processDocument(body.student_document, "student_document"),
+        guardian_document: processDocument(body.guardian_document, "guardian_document"),
       },
       userId,
     );
@@ -163,10 +182,10 @@ export const studentService = {
       throw error;
     }
 
-    const allowedKeys = ["name", "guardian_name", "guardian_email", "email"];
+    const allowedKeys = ["name", "guardian_name", "guardian_email", "email", "student_document", "guardian_document"];
 
     if (!validateAllowedKeys(body, allowedKeys)) {
-      const error = createSafeError("Payload inválido. Envie apenas name, guardian_name, guardian_email e email.");
+      const error = createSafeError("Payload inválido. Envie apenas os campos permitidos do aluno.");
       error.status = 400;
       throw error;
     }
@@ -202,6 +221,12 @@ export const studentService = {
         guardian_name: processedGuardianName,
         guardian_email: processedGuardianEmail,
         email: processedEmail,
+        student_document: Object.hasOwn(body, "student_document")
+          ? processDocument(body.student_document, "student_document")
+          : undefined,
+        guardian_document: Object.hasOwn(body, "guardian_document")
+          ? processDocument(body.guardian_document, "guardian_document")
+          : undefined,
       },
       userId,
     );

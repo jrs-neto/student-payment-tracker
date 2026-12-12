@@ -5,8 +5,10 @@ import api, { getApiErrorMessage } from '../services/api';
 export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar, apiClient = api }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [studentDocument, setStudentDocument] = useState('');
   const [guardianName, setGuardianName] = useState('');
   const [guardianEmail, setGuardianEmail] = useState('');
+  const [guardianDocument, setGuardianDocument] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -16,13 +18,17 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
     if (alunoParaEditar) {
       setName(alunoParaEditar.name || '');
       setEmail(alunoParaEditar.email || '');
+      setStudentDocument(alunoParaEditar.student_document || '');
       setGuardianName(alunoParaEditar.guardian_name || '');
       setGuardianEmail(alunoParaEditar.guardian_email || '');
+      setGuardianDocument(alunoParaEditar.guardian_document || '');
     } else {
       setName('');
       setEmail('');
+      setStudentDocument('');
       setGuardianName('');
       setGuardianEmail('');
+      setGuardianDocument('');
     }
     setError(null);
   }, [alunoParaEditar, isOpen]);
@@ -38,8 +44,10 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
       const payload = {
         name,
         email: email.trim() ? email : null,
+        student_document: studentDocument.trim() ? studentDocument.trim() : null,
         guardian_name: guardianName.trim() ? guardianName : null,
         guardian_email: guardianEmail.trim() ? guardianEmail : null,
+        guardian_document: guardianDocument.trim() ? guardianDocument.trim() : null,
       };
 
       if (isEditing) {
@@ -80,7 +88,9 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Nome do Aluno *</label>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              Nome do Aluno *
+            </label>
             <input
               type="text"
               required
@@ -93,7 +103,9 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">E-mail do Aluno</label>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              E-mail do Aluno
+            </label>
             <input
               type="email"
               maxLength={150}
@@ -105,7 +117,24 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Nome do Responsável</label>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              CPF/CNPJ do Aluno
+            </label>
+            <input
+              type="text"
+              maxLength={32}
+              autoComplete="off"
+              value={studentDocument}
+              onChange={(e) => setStudentDocument(e.target.value)}
+              className="w-full bg-[var(--bg-main)] text-[var(--text-main)] border border-[var(--border-color)] rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-[#8B5CF6] placeholder-gray-400 dark:placeholder-gray-500 text-sm transition-colors"
+              placeholder="CPF ou CNPJ (Opcional)"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              Nome do Responsável
+            </label>
             <input
               type="text"
               maxLength={150}
@@ -117,7 +146,9 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">E-mail do Responsável</label>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              E-mail do Responsável
+            </label>
             <input
               type="email"
               maxLength={150}
@@ -125,6 +156,21 @@ export default function AlunoModal({ isOpen, onClose, onSuccess, alunoParaEditar
               onChange={(e) => setGuardianEmail(e.target.value)}
               className="w-full bg-[var(--bg-main)] text-[var(--text-main)] border border-[var(--border-color)] rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-[#8B5CF6] placeholder-gray-400 dark:placeholder-gray-500 text-sm transition-colors"
               placeholder="Ex: maria@email.com (Opcional)"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              CPF/CNPJ do Responsável
+            </label>
+            <input
+              type="text"
+              maxLength={32}
+              autoComplete="off"
+              value={guardianDocument}
+              onChange={(e) => setGuardianDocument(e.target.value)}
+              className="w-full bg-[var(--bg-main)] text-[var(--text-main)] border border-[var(--border-color)] rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-[#8B5CF6] placeholder-gray-400 dark:placeholder-gray-500 text-sm transition-colors"
+              placeholder="CPF ou CNPJ (Opcional)"
             />
           </div>
 

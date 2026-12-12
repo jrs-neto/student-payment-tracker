@@ -15,6 +15,7 @@ const RECEIPT_FIELDS = new Set([
   "amount_received",
   "payer_name",
   "payer_document",
+  "payer_type",
   "preposition",
   "description",
   "issuer_name",
@@ -183,6 +184,9 @@ function normalizeReceipt(body) {
   }
 
   if (!PREPOSITIONS.has(body.preposition)) throw createError("Preposição inválida.", 400);
+  if (body.payer_type !== undefined && body.payer_type !== null && !["student", "guardian", "other"].includes(body.payer_type)) {
+    throw createError("Tipo de pagador inválido.", 400);
+  }
   if (!PAYMENT_METHODS.has(body.payment_method)) throw createError("Forma de pagamento inválida.", 400);
   if (!isValidCivilDate(body.payment_date)) throw createError("Data do pagamento inválida.", 400);
   if (body.two_copies !== undefined && typeof body.two_copies !== "boolean") {
@@ -201,6 +205,7 @@ function normalizeReceipt(body) {
     amount_received: normalizeAmount(body.amount_received),
     payer_name: requiredText(body.payer_name, "Nome do pagador", 150),
     payer_document: validateBrazilianDocument(body.payer_document, "Documento do pagador"),
+    payer_type: body.payer_type === undefined ? null : body.payer_type,
     preposition: body.preposition,
     description: requiredText(body.description, "Descrição", 10000),
     issuer_name: requiredText(body.issuer_name, "Nome do emissor", 150),

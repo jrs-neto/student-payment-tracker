@@ -11,6 +11,7 @@ export const errorHandler = (err, req, res, next) => {
       error: {
         status: 400,
         message: "JSON inválido enviado no corpo da requisição.",
+        ...(req.requestId ? { requestId: req.requestId } : {}),
       },
     });
   }
@@ -47,9 +48,16 @@ export const errorHandler = (err, req, res, next) => {
     message = safeMessages[statusCode] || "Ocorreu um erro ao processar a requisição.";
   }
 
-  // Registra erros internos (5xx) no console para depuração, sem expor dados sensíveis
-  if (statusCode >= 500 && err.logged !== true) {
-    console.error("Falha interna na requisicao:", {
+  const isUnexpectedClientError =
+    statusCode >= 400 &&
+    statusCode < 500 &&
+    err.isSafe !== true &&
+    err.code !== "AUTH_REQUIRED" &&
+    !SAFE_ERROR_CODES.has(err.code);
+
+  // Registra erros inesperados sem expor mensagem, corpo ou dados pessoais.
+  if ((statusCode >= 500 || isUnexpectedClientError) && err.logged !== true) {
+    console.error(statusCode >= 500 ? "Falha interna na requisicao:" : "Falha inesperada na requisicao:", {
       requestId: req.requestId,
       method: req.method,
       path: typeof req.route?.path === "string" ? `${req.baseUrl || ""}${req.route.path}` : req.baseUrl || "/",

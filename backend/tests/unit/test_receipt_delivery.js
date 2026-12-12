@@ -109,11 +109,18 @@ test("e-mail inválido é rejeitado sem gerar PDF ou enviar", async () => {
   );
 });
 
-test("mantém o envio confirmado quando falha a persistência do destinatário", async () => {
+test("mantém o envio confirmado quando falha a persistência do destinatário", async (t) => {
   const receipt = {
     ...sampleReceipt,
     recipient_email: "responsavel@example.test",
   };
+  const requestId = "5a6a9f03-44ac-4a41-9424-3778eb81c9ac";
+  const originalError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+  t.after(() => {
+    console.error = originalError;
+  });
 
   await withDeliveryDoubles(
     async ({ sent }) => {
@@ -121,7 +128,7 @@ test("mantém o envio confirmado quando falha a persistência do destinatário",
         throw new Error("Database unavailable");
       };
 
-      const result = await receiptDeliveryService.emailReceipt("42", 7, "novo@example.test");
+      const result = await receiptDeliveryService.emailReceipt("42", 7, "novo@example.test", requestId);
 
       assert.equal(sent.length, 1);
       assert.equal(sent[0].recipient, "novo@example.test");
@@ -133,6 +140,16 @@ test("mantém o envio confirmado quando falha a persistência do destinatário",
     },
     { receipt },
   );
+
+  assert.equal(logs.length, 1);
+  assert.deepEqual(logs[0][1], {
+    requestId,
+    stage: "recipient_email_persistence_after_send",
+    errorType: "Error",
+    httpStatus: undefined,
+  });
+  assert.ok(!JSON.stringify(logs).includes("novo@example.test"));
+  assert.ok(!JSON.stringify(logs).includes("Database unavailable"));
 });
 
 test("conta Demo recebe 403 na rota de e-mail", () => {
@@ -189,6 +206,20 @@ test("falha simulada do Gmail não modifica o destinatário persistido", async (
 
     assert.deepEqual(sent, []);
     assert.deepEqual(sampleReceipt, original);
+  });
+});
+
+test("falha ao gerar PDF recebe etapa para correlacionar o erro sem enviar", async () => {
+  await withDeliveryDoubles(async ({ sent }) => {
+    receiptPdfService.generateReceiptPdf = async () => {
+      throw new Error("private PDF engine detail");
+    };
+
+    await assert.rejects(
+      receiptDeliveryService.emailReceipt("42", 7, "novo@example.test", "5a6a9f03-44ac-4a41-9424-3778eb81c9ac"),
+      (error) => error.stage === "receipt_pdf_generation" && error.message === "private PDF engine detail",
+    );
+    assert.equal(sent.length, 0);
   });
 });
 

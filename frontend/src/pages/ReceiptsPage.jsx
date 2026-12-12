@@ -38,6 +38,7 @@ function formatMoney(value) {
 const emptyForm = () => ({
   amount_received: "0,00",
   payer_name: "",
+  payer_type: "other",
   payer_document: "",
   preposition: "à",
   description: "Aulas de inglês",
@@ -57,6 +58,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
   const [months, setMonths] = useState([]);
   const [records, setRecords] = useState([]);
   const [history, setHistory] = useState([]);
+  const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedMonthId, setSelectedMonthId] = useState("");
   const [selectedRecordId, setSelectedRecordId] = useState("");
   const [uiState, dispatchUi] = useReducer(receiptPageUiReducer, undefined, createInitialReceiptPageUiState);
@@ -151,31 +153,101 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
 
   useEffect(() => {
     let active = true;
+
     async function loadStudentSuggestion() {
-      const record = paidRecords.find((entry) => String(entry.id) === String(selectedRecordId));
-      if (!record) return;
+      const record = paidRecords.find(
+        (entry) => String(entry.id) === String(selectedRecordId)
+      );
+
+      if (!record) {
+        setSelectedStudent(null);
+        setForm((current) => ({
+          ...current,
+          payer_type: "other",
+          payer_name: "",
+          payer_document: "",
+        }));
+        return;
+      }
+
+      setSelectedStudent(null);
+      setForm((current) => ({
+        ...current,
+        payer_type: "other",
+        payer_name: "",
+        payer_document: "",
+      }));
+
       try {
         const response = await dataApi.get(`/students/${record.student_id}`);
         if (!active) return;
+
         const student = response.data;
+        const hasGuardian = Boolean(student.guardian_name?.trim());
+
+        setSelectedStudent(student);
+
         setForm((current) => ({
           ...current,
-          payer_name: student.guardian_name || student.name || record.student_name || "",
+          payer_type: hasGuardian ? "guardian" : "student",
+          payer_name: hasGuardian
+            ? student.guardian_name
+            : student.name || record.student_name || "",
+          payer_document: hasGuardian
+            ? student.guardian_document || ""
+            : student.student_document || "",
           recipient_email: student.guardian_email || student.email || "",
           amount_received: String(record.amount ?? "0").replace(".", ","),
         }));
       } catch (loadError) {
-        if (active) setError(`Não foi possível carregar os dados do aluno: ${await getApiErrorMessage(loadError)}`);
+        if (active) {
+          setError(
+            `Não foi possível carregar os dados do aluno: ${await getApiErrorMessage(loadError)}`
+          );
+        }
       }
     }
+
     loadStudentSuggestion();
-    return () => { active = false; };
-  }, [dataApi, selectedRecordId, paidRecords, months, selectedMonthId]);
+
+    return () => {
+      active = false;
+    };
+  }, [dataApi, selectedRecordId]);
 
   function updateField(event) {
     const { name, value, type, checked } = event.target;
     editedIssuerFields.current.add(name);
     setForm((current) => ({ ...current, [name]: type === "checkbox" ? checked : value }));
+  }
+
+  function handlePayerTypeChange(event) {
+    const payerType = event.target.value;
+
+    if (payerType === "other") {
+      setForm((current) => ({
+        ...current,
+        payer_type: "other",
+        payer_name: "",
+        payer_document: "",
+      }));
+      return;
+    }
+
+    if (!selectedStudent) return;
+
+    const isGuardian = payerType === "guardian";
+
+    setForm((current) => ({
+      ...current,
+      payer_type: payerType,
+      payer_name: isGuardian
+        ? selectedStudent.guardian_name || ""
+        : selectedStudent.name || "",
+      payer_document: isGuardian
+        ? selectedStudent.guardian_document || ""
+        : selectedStudent.student_document || "",
+    }));
   }
 
   async function handleSubmit(event) {
@@ -214,6 +286,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
       ...form,
       amount_received: normalizedAmount,
       payer_name: form.payer_name.trim(),
+      payer_type: form.payer_type,
       payer_document: form.payer_document.trim() || null,
       description: form.description.trim(),
       issuer_name: form.issuer_name.trim(),
@@ -230,6 +303,7 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
       notifications.success(`Recibo ${response.data.receipt_number || `#${response.data.id}`} emitido com sucesso.`);
       dispatchUi({ type: "select-linked" });
       setSelectedRecordId("");
+      setSelectedStudent(null);
       setSelectedMonthId("");
       editedIssuerFields.current.clear();
       setForm(mergeIssuerProfileValues(emptyForm(), profile, user?.name, editedIssuerFields.current));
@@ -370,8 +444,44 @@ export default function ReceiptsPage({ demoMode = false, user = null, profile = 
             <label className="sm:col-span-2"><span className={labelClass}>Mensalidade paga</span><select className={inputClass} value={selectedRecordId} disabled={!selectedMonthId || loadingRecords} onChange={(event) => setSelectedRecordId(event.target.value)}><option value="">{loadingRecords ? "Carregando..." : paidRecords.length ? "Selecione uma mensalidade" : "Nenhuma mensalidade paga nesta competência"}</option>{paidRecords.map((record) => <option key={record.id} value={record.id}>{record.student_name} · {formatMoney(record.amount)} · {record.due_date?.slice(0, 10)}</option>)}</select></label>
           </>}
           <label><span className={labelClass}>Valor recebido</span><input className={inputClass} name="amount_received" value={form.amount_received} onChange={updateField} inputMode="decimal" placeholder="0,00" required /></label>
-          <label><span className={labelClass}>Nome do pagador</span><input className={inputClass} name="payer_name" value={form.payer_name} onChange={updateField} maxLength={150} required /></label>
-          <label><span className={labelClass}>CPF/CNPJ do pagador (opcional)</span><input className={inputClass} name="payer_document" value={form.payer_document} onChange={updateField} maxLength={18} /></label>
+          <label>
+            <span className={labelClass}>Quem está pagando?</span>
+            <select
+              className={inputClass}
+              name="payer_type"
+              value={form.payer_type}
+              onChange={handlePayerTypeChange}
+              disabled={linked && !selectedStudent}
+            >
+              <option value="student">Aluno</option>
+              <option value="guardian">Responsável</option>
+              <option value="other">Outro</option>
+            </select>
+          </label>
+          <label>
+            <span className={labelClass}>Nome do pagador</span>
+            <input
+              className={inputClass}
+              name="payer_name"
+              value={form.payer_name}
+              onChange={updateField}
+              maxLength={150}
+              readOnly={linked && Boolean(selectedStudent) && form.payer_type !== "other"}
+              required
+            />
+          </label>
+
+          <label>
+            <span className={labelClass}>CPF/CNPJ do pagador (opcional)</span>
+            <input
+              className={inputClass}
+              name="payer_document"
+              value={form.payer_document}
+              onChange={updateField}
+              maxLength={18}
+              readOnly={linked && Boolean(selectedStudent) && form.payer_type !== "other"}
+            />
+          </label>
           <label><span className={labelClass}>Preposição</span><select className={inputClass} name="preposition" value={form.preposition} onChange={updateField}>{PREPOSITIONS.map((option) => <option key={option}>{option}</option>)}</select></label>
           <label className="sm:col-span-2"><span className={labelClass}>Descrição do referente</span><input className={inputClass} name="description" value={form.description} onChange={updateField} maxLength={10000} required /></label>
           <label><span className={labelClass}>Nome do emissor</span><input className={inputClass} name="issuer_name" value={form.issuer_name} onChange={updateField} maxLength={150} required /></label>

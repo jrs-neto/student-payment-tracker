@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { errorHandler } from "../../src/middlewares/errorHandler.js";
 import { requestIdMiddleware } from "../../src/middlewares/requestId.js";
+import { authMiddleware } from "../../src/middlewares/authMiddleware.js";
 import { studentService } from "../../src/services/studentService.js";
 
 function responseRecorder() {
@@ -57,6 +58,52 @@ test("errorHandler oculta mensagem interna e registra somente metadados permitid
   }
 });
 
+test("errorHandler inclui requestId em JSON inválido e registra 4xx inesperado sem detalhes", () => {
+  const originalError = console.error;
+  const entries = [];
+  console.error = (...args) => entries.push(args);
+  try {
+    const malformedJsonResponse = responseRecorder();
+    errorHandler(
+      Object.assign(new SyntaxError("private body data"), { status: 400, body: "private body data" }),
+      { requestId: "request-json-1" },
+      malformedJsonResponse,
+      () => {},
+    );
+    assert.equal(malformedJsonResponse.statusCode, 400);
+    assert.equal(malformedJsonResponse.body.error.message, "JSON inválido enviado no corpo da requisição.");
+    assert.equal(malformedJsonResponse.body.error.requestId, "request-json-1");
+
+    errorHandler(
+      Object.assign(new Error("private parser detail"), { status: 400, stage: "request_validation" }),
+      { requestId: "request-4xx-1", method: "POST", baseUrl: "/api/receipts" },
+      responseRecorder(),
+      () => {},
+    );
+    errorHandler(
+      Object.assign(new Error("expected auth rejection"), { status: 401, code: "AUTH_REQUIRED" }),
+      { requestId: "request-auth-2" },
+      responseRecorder(),
+      () => {},
+    );
+
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0][1], {
+      requestId: "request-4xx-1",
+      method: "POST",
+      path: "/api/receipts",
+      status: 400,
+      errorType: "Error",
+      code: undefined,
+      stage: "request_validation",
+    });
+    assert.ok(!JSON.stringify(entries).includes("private parser detail"));
+    assert.ok(!JSON.stringify(entries).includes("expected auth rejection"));
+  } finally {
+    console.error = originalError;
+  }
+});
+
 test("requestIdMiddleware cria ID próprio e define header de resposta", () => {
   const req = {};
   const res = responseRecorder();
@@ -73,6 +120,33 @@ test("requestIdMiddleware cria ID próprio e define header de resposta", () => {
   assert.equal(continued, true);
   res.status(401).json({ error: { status: 401, message: "Autenticação necessária." } });
   assert.equal(res.body.error.requestId, req.requestId);
+});
+
+test("authMiddleware registra rejeição 401 com requestId e motivo sem credenciais", async () => {
+  const originalWarn = console.warn;
+  const entries = [];
+  console.warn = (...args) => entries.push(args);
+  try {
+    const req = { headers: {} };
+    const res = responseRecorder();
+    res.setHeader = () => {};
+    requestIdMiddleware(req, res, () => {});
+    await authMiddleware(req, res, (error) => {
+      throw error;
+    });
+
+    assert.equal(res.statusCode, 401);
+    assert.equal(res.body.error.requestId, req.requestId);
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0][1], {
+      requestId: req.requestId,
+      stage: "auth_missing_credentials",
+      errorType: "AuthenticationError",
+      status: 401,
+    });
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 test("validações de aluno são marcadas como seguras sem liberar erros inesperados", async () => {

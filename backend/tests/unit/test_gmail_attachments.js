@@ -176,7 +176,9 @@ test("envio com anexo rejeita resposta sem messageId", async (t) => {
           userId,
         }),
         (error) =>
-          error.message === "Falha segura no envio do recibo por e-mail." &&
+          error.status === 503 &&
+          error.stage === "gmail_send_outcome_uncertain" &&
+          error.message.includes("Verifique a caixa de enviados") &&
           error.cause?.message === "Gmail API não confirmou o envio do recibo.",
       );
     },

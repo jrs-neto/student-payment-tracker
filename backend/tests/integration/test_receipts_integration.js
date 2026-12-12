@@ -118,6 +118,11 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
     throw error;
   }
 
+  t.after(async () => {
+    await cleanup();
+    await pool.end();
+  });
+
   const schemaCheck = await pool.query(`
     SELECT to_regclass('public.receipts') AS receipts,
            to_regclass('public.receipt_number_counters') AS counters,
@@ -143,10 +148,21 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
     return;
   }
 
-  t.after(async () => {
-    await cleanup();
-    await pool.end();
-  });
+  const v14Columns = await pool.query(`
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND (table_name, column_name) IN (
+        ('students', 'student_document'),
+        ('students', 'guardian_document'),
+        ('receipts', 'payer_type')
+      )
+  `);
+
+  if (v14Columns.rows.length !== 3) {
+    t.skip("migration V14 ausente ou incompleta; não aplicar migration automaticamente");
+    return;
+  }
 
   const ownerId = await createUser("owner");
   const otherOwnerId = await createUser("other");
@@ -171,6 +187,45 @@ test("receiptService usa PostgreSQL local e verifica isolamento e concorrência"
 
     assert.equal(Number(second.receipt_number), Number(first.receipt_number) + 1);
     assert.equal(first.monthly_record_id, null);
+  });
+
+  await t.test("persiste payer_type para aluno, responsável, terceiro e mantém NULL quando omitido", async () => {
+    const cases = [{ payer_type: "student" }, { payer_type: "guardian" }, { payer_type: "other" }, {}];
+
+    const receipts = [];
+
+    for (const overrides of cases) {
+      const receipt = await receiptService.createReceipt(receiptInput(overrides), ownerId);
+      receipts.push(receipt);
+    }
+
+    const receiptIds = receipts.map((receipt) => receipt.id);
+
+    const { rows } = await pool.query(
+      `SELECT id, payer_type
+       FROM public.receipts
+       WHERE id = ANY($1::integer[])
+         AND user_id = $2`,
+      [receiptIds, ownerId],
+    );
+
+    const persistedById = new Map(rows.map((row) => [String(row.id), row.payer_type]));
+
+    const expectedTypes = ["student", "guardian", "other", null];
+
+    assert.equal(rows.length, 4, "os quatro recibos devem estar persistidos");
+
+    receipts.forEach((receipt, index) => {
+      const expected = expectedTypes[index];
+
+      assert.equal(receipt.payer_type, expected, `payer_type retornado incorreto para o caso ${index + 1}`);
+
+      assert.equal(
+        persistedById.get(String(receipt.id)),
+        expected,
+        `payer_type persistido incorreto para o caso ${index + 1}`,
+      );
+    });
   });
 
   await t.test("emite uma única vez para mensalidade paga e mantém snapshot após exclusão", async () => {
