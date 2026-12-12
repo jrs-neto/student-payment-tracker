@@ -25,6 +25,35 @@ function safeProviderCode(value) {
   return typeof value === "string" && SAFE_PROVIDER_CODES.has(value) ? value : undefined;
 }
 
+function hasExplicitProviderError(data, responseStatus) {
+  const providerError = data?.error;
+
+  if (!providerError || typeof providerError !== "object" || Array.isArray(providerError)) {
+    return false;
+  }
+
+  const validHttpCode =
+    Number.isInteger(providerError.code) &&
+    providerError.code === responseStatus &&
+    providerError.code >= 400 &&
+    providerError.code <= 599;
+
+  const validMessage = typeof providerError.message === "string" && providerError.message.trim().length > 0;
+
+  const validProviderReason =
+    Array.isArray(providerError.errors) &&
+    providerError.errors.some(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        typeof item.reason === "string" &&
+        safeProviderCode(item.reason) !== undefined,
+    );
+
+  return validHttpCode && validMessage && validProviderReason;
+}
+
 function createSafeGmailError(
   error,
   providerCode,
@@ -74,7 +103,7 @@ function createSafeGmailError(
   return safeError;
 }
 
-function logAttachmentFailure(error, stage, status, providerCode, requestId) {
+function logAttachmentFailure(error, stage, status, providerCode, requestId, httpStatus) {
   console.error("Falha no envio de recibo pelo Gmail:", {
     stage,
     ...(typeof requestId === "string" &&
@@ -83,6 +112,7 @@ function logAttachmentFailure(error, stage, status, providerCode, requestId) {
       : {}),
     errorType: typeof error?.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "Error",
     status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
+    httpStatus: Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599 ? httpStatus : undefined,
     providerCode: safeProviderCode(providerCode),
   });
 }
@@ -324,7 +354,7 @@ export async function sendGmailMessageWithAttachment({
       "",
     ].join("\r\n");
   } catch (error) {
-    logAttachmentFailure(error, "mime_prepare", undefined, undefined, requestId);
+    logAttachmentFailure(error, "mime_prepare", undefined, undefined, requestId, 503);
 
     const safeError = new Error("Falha segura no envio do recibo por e-mail.", { cause: error });
     safeError.status = 503;
@@ -337,9 +367,12 @@ export async function sendGmailMessageWithAttachment({
   let stage = "oauth_refresh";
   let responseStatus;
   let providerCode;
+  let sendRequestStarted = false;
+  let explicitProviderRejection = false;
   try {
     const accessToken = await getAccessToken(userId);
     stage = "gmail_api_request";
+    sendRequestStarted = true;
     const response = await fetch(SEND_URL, {
       method: "POST",
       headers: {
@@ -353,13 +386,17 @@ export async function sendGmailMessageWithAttachment({
     responseStatus = response.status;
     stage = "gmail_api_response";
     let data;
+    let responseParsed = true;
     try {
       data = await response.json();
     } catch (parseError) {
+      responseParsed = false;
       if (response.ok) throw parseError;
       data = {};
     }
     providerCode = safeProviderCode(data?.error?.status) || safeProviderCode(data?.error?.errors?.[0]?.reason);
+    explicitProviderRejection =
+      responseParsed && responseStatus >= 400 && responseStatus < 500 && hasExplicitProviderError(data, responseStatus);
     if (!response.ok) throw new Error("Gmail API indisponível.");
     if (typeof data?.id !== "string" || !data.id) {
       throw new Error("Gmail API não confirmou o envio do recibo.");
@@ -372,9 +409,25 @@ export async function sendGmailMessageWithAttachment({
     providerCode ??= safeProviderCode(error?.providerCode);
     stage = error?.stage || stage;
 
-    logAttachmentFailure(error, stage, responseStatus, providerCode, requestId);
-
-    throw createSafeGmailError(error, providerCode, responseStatus, "Falha segura no envio do recibo por e-mail.");
+    const outcomeUncertain = sendRequestStarted && !explicitProviderRejection;
+    const safeError = createSafeGmailError(
+      error,
+      providerCode,
+      responseStatus,
+      outcomeUncertain
+        ? "Não foi possível confirmar se o Gmail aceitou o envio. Verifique a caixa de enviados e o destinatário antes de tentar novamente."
+        : "Falha segura no envio do recibo por e-mail.",
+    );
+    if (outcomeUncertain) safeError.stage = "gmail_send_outcome_uncertain";
+    logAttachmentFailure(
+      error,
+      outcomeUncertain ? "gmail_send_outcome_uncertain" : stage,
+      responseStatus,
+      providerCode,
+      requestId,
+      safeError.status,
+    );
+    throw safeError;
   }
 }
 

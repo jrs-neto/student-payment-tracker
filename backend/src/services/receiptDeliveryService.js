@@ -12,9 +12,16 @@ function createSafeError(message, status) {
 }
 
 async function generatePersistedReceiptPdf(receiptId, userId) {
-  const receipt = await receiptService.getReceipt(receiptId, userId);
-  const pdf = await receiptPdfService.generateReceiptPdf(receipt);
-  return { ...pdf, receipt };
+  let stage = "receipt_lookup";
+  try {
+    const receipt = await receiptService.getReceipt(receiptId, userId);
+    stage = "receipt_pdf_generation";
+    const pdf = await receiptPdfService.generateReceiptPdf(receipt);
+    return { ...pdf, receipt };
+  } catch (error) {
+    if (error && typeof error === "object" && !error.stage) error.stage = stage;
+    throw error;
+  }
 }
 
 export const receiptDeliveryService = {
@@ -24,14 +31,29 @@ export const receiptDeliveryService = {
   },
 
   async emailReceipt(receiptId, userId, recipientEmail, requestId) {
-    const receipt = await receiptService.getReceipt(receiptId, userId);
+    let stage = "receipt_lookup";
+    let receipt;
+    try {
+      receipt = await receiptService.getReceipt(receiptId, userId);
+    } catch (error) {
+      if (error && typeof error === "object" && !error.stage) error.stage = stage;
+      throw error;
+    }
     const recipient = typeof recipientEmail === "string" ? recipientEmail.trim() : "";
 
     if (recipient.length > 320 || !EMAIL_PATTERN.test(recipient)) {
       throw createSafeError("E-mail do destinatário inválido.", 400);
     }
 
-    const { buffer, filename } = await receiptPdfService.generateReceiptPdf(receipt);
+    let buffer;
+    let filename;
+    stage = "receipt_pdf_generation";
+    try {
+      ({ buffer, filename } = await receiptPdfService.generateReceiptPdf(receipt));
+    } catch (error) {
+      if (error && typeof error === "object" && !error.stage) error.stage = stage;
+      throw error;
+    }
 
     // Se o Gmail falhar, a operação é interrompida e o endereço não é alterado.
     const result = await gmailService.sendGmailMessageWithAttachment({
@@ -54,7 +76,15 @@ export const receiptDeliveryService = {
         recipientEmailSaved: true,
         ...(result?.messageId ? { messageId: result.messageId } : {}),
       };
-    } catch {
+    } catch (error) {
+      console.error("Falha ao salvar destinatário após envio confirmado:", {
+        requestId,
+        stage: "recipient_email_persistence_after_send",
+        errorType:
+          typeof error?.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "Error",
+        httpStatus:
+          Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : undefined,
+      });
       return {
         message:
           "O e-mail foi enviado, mas não foi possível salvar o novo endereço no histórico. O endereço anterior foi mantido. Não reenvie o recibo; verifique o envio antes de tentar novamente.",

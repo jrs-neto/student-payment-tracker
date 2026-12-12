@@ -143,12 +143,22 @@ test("network and parse failures are classified without logging response content
       await withEnvironment(mock, async () => {
         await assert.rejects(
           sendGmailMessageWithAttachment({ ...baseMessage, userId }),
-          (error) => error.message === "Falha segura no envio do recibo por e-mail." && Boolean(error.cause),
+          (error) =>
+            (expectedStage === "gmail_api_request" || expectedStage === "gmail_api_response"
+              ? error.message.includes("Verifique a caixa de enviados") &&
+                error.stage === "gmail_send_outcome_uncertain"
+              : error.message === "Falha segura no envio do recibo por e-mail.") && Boolean(error.cause),
         );
       });
 
       const output = JSON.stringify(logs);
-      assert.ok(output.includes(expectedStage));
+      assert.ok(
+        output.includes(
+          expectedStage === "gmail_api_request" || expectedStage === "gmail_api_response"
+            ? "gmail_send_outcome_uncertain"
+            : expectedStage,
+        ),
+      );
       assert.ok(!output.includes("private network detail"));
       assert.ok(!output.includes("private response body"));
       assert.ok(!output.includes("recipient@example.test"));
@@ -157,6 +167,140 @@ test("network and parse failures are classified without logging response content
       console.error = originalError;
     }
   }
+});
+
+test("receipt Gmail timeout after starting the send reports uncertain outcome with request ID", async (t) => {
+  const userId = 210;
+  const requestId = "5a6a9f03-44ac-4a41-9424-3778eb81c9ac";
+  mockUserConnections(t, [userId]);
+  const originalError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+
+  try {
+    await withEnvironment(
+      async (_url, options) => {
+        if (!options.headers?.Authorization) return Response.json({ access_token: "mock", expires_in: 3600 });
+        throw new Error("private socket detail");
+      },
+      async () => {
+        await assert.rejects(
+          sendGmailMessageWithAttachment({ ...baseMessage, userId, requestId }),
+          (error) =>
+            error.status === 503 &&
+            error.isSafe === true &&
+            error.stage === "gmail_send_outcome_uncertain" &&
+            error.message.includes("Verifique a caixa de enviados") &&
+            error.message.includes("antes de tentar novamente"),
+        );
+      },
+    );
+
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0][1].requestId, requestId);
+    assert.equal(logs[0][1].stage, "gmail_send_outcome_uncertain");
+    assert.equal(logs[0][1].status, undefined);
+    assert.equal(logs[0][1].httpStatus, 503);
+    const output = JSON.stringify(logs);
+    assert.ok(!output.includes("private socket detail"));
+    assert.ok(!output.includes("recipient@example.test"));
+    assert.ok(!output.includes("private PDF bytes"));
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("Gmail 4xx is uncertain when unreadable and confirmed only for a valid provider error", async (t) => {
+  const userId = 212;
+  const requestId = "5a6a9f03-44ac-4a41-9424-3778eb81c9ac";
+  mockUserConnections(t, [userId]);
+  const originalError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+
+  try {
+    await withEnvironment(
+      async (_url, options) => {
+        if (!options.headers?.Authorization) return Response.json({ access_token: "mock", expires_in: 3600 });
+        return new Response("unreadable private response", { status: 403 });
+      },
+      async () => {
+        await assert.rejects(
+          sendGmailMessageWithAttachment({ ...baseMessage, userId, requestId }),
+          (error) => error.status === 503 && error.stage === "gmail_send_outcome_uncertain",
+        );
+      },
+    );
+    assert.equal(logs[0][1].requestId, requestId);
+    assert.equal(logs[0][1].stage, "gmail_send_outcome_uncertain");
+    assert.equal(logs[0][1].status, 403);
+    assert.equal(logs[0][1].httpStatus, 503);
+
+    logs.length = 0;
+    await withEnvironment(
+      async (_url, options) => {
+        if (!options.headers?.Authorization) {
+          return Response.json({ access_token: "mock", expires_in: 3600 });
+        }
+
+        return Response.json(
+          {
+            error: {
+              code: 403,
+              message: "private provider message",
+              errors: [
+                {
+                  domain: "global",
+                  reason: "insufficientPermissions",
+                },
+              ],
+            },
+          },
+          { status: 403 },
+        );
+      },
+      async () => {
+        await assert.rejects(
+          sendGmailMessageWithAttachment({ ...baseMessage, userId, requestId }),
+          (error) => error.status === 409 && error.stage !== "gmail_send_outcome_uncertain",
+        );
+      },
+    );
+    assert.equal(logs[0][1].requestId, requestId);
+    assert.equal(logs[0][1].stage, "gmail_api_response");
+    assert.equal(logs[0][1].status, 403);
+    assert.equal(logs[0][1].httpStatus, 409);
+    assert.ok(!JSON.stringify(logs).includes("private provider message"));
+    assert.ok(!JSON.stringify(logs).includes("recipient@example.test"));
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("receipt delivery recovers on a later explicit attempt without an automatic resend", async (t) => {
+  const userId = 211;
+  mockUserConnections(t, [userId]);
+  let sendCalls = 0;
+
+  await withEnvironment(
+    async (_url, options) => {
+      if (!options.headers?.Authorization) return Response.json({ access_token: "mock", expires_in: 3600 });
+      sendCalls += 1;
+      if (sendCalls === 1) throw new Error("temporary socket failure");
+      return Response.json({ id: "gmail-message-recovered" });
+    },
+    async () => {
+      await assert.rejects(
+        sendGmailMessageWithAttachment({ ...baseMessage, userId }),
+        (error) => error.stage === "gmail_send_outcome_uncertain",
+      );
+      assert.equal(sendCalls, 1);
+
+      const recovered = await sendGmailMessageWithAttachment({ ...baseMessage, userId });
+      assert.deepEqual(recovered, { messageId: "gmail-message-recovered" });
+      assert.equal(sendCalls, 2);
+    },
+  );
 });
 
 const reminderMessage = {
@@ -226,8 +370,14 @@ test("reminder Gmail API errors hide provider details", async (t) => {
         return Response.json(
           {
             error: {
-              status: "insufficientPermissions",
+              code: 403,
               message: "private provider detail",
+              errors: [
+                {
+                  domain: "global",
+                  reason: "insufficientPermissions",
+                },
+              ],
             },
           },
           { status: 403 },
@@ -356,5 +506,40 @@ test("reminder network failures are logged safely", async (t) => {
     assert.ok(!output.includes("Conteúdo privado do lembrete."));
   } finally {
     console.error = originalError;
+  }
+});
+
+test("malformed Gmail 4xx error structures produce uncertain outcomes", async (t) => {
+  const userId = 213;
+  mockUserConnections(t, [userId]);
+
+  const malformedErrors = [
+    { error: { message: "texto qualquer" } },
+    { error: { errors: [{}] } },
+    { error: "texto qualquer" },
+  ];
+
+  for (const payload of malformedErrors) {
+    await withEnvironment(
+      async (_url, options) => {
+        if (!options.headers?.Authorization) {
+          return Response.json({ access_token: "mock", expires_in: 3600 });
+        }
+
+        return Response.json(payload, { status: 403 });
+      },
+      async () => {
+        await assert.rejects(
+          sendGmailMessageWithAttachment({
+            ...baseMessage,
+            userId,
+          }),
+          (error) =>
+            error.stage === "gmail_send_outcome_uncertain" &&
+            error.status === 503 &&
+            error.message.includes("Verifique a caixa de enviados"),
+        );
+      },
+    );
   }
 });

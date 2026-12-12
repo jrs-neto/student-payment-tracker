@@ -81,6 +81,20 @@ test("preserves safe 5xx message and adds reference ID only when available", asy
   assert.ok(!withoutId.message.includes("Axios internal detail"));
 });
 
+test("preserves Gmail uncertain delivery guidance and request reference", async () => {
+  const result = await normalizeApiError(
+    safeEnvelope(
+      503,
+      "Não foi possível confirmar se o Gmail aceitou o envio. Verifique a caixa de enviados antes de tentar novamente.",
+      "abc123",
+    ),
+  );
+  assert.equal(result.requestId, "abc123");
+  assert.match(result.message, /Gmail aceitou o envio/);
+  assert.match(result.message, /Verifique a caixa de enviados/);
+  assert.match(result.message, /Código de referência: abc123/);
+});
+
 test("does not expose unexpected exception messages or malformed request IDs", async () => {
   const result = await normalizeApiError({
     ...safeEnvelope(500, "Safe server error", "<script>alert(1)</script>"),

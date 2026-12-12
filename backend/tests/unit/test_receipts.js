@@ -78,6 +78,39 @@ test("emite recibo independente com número transacional por usuário", async ()
   });
 });
 
+test("persiste os tipos de pagador e preserva snapshots sem preenchimento automático", async () => {
+  for (const payer_type of ["student", "guardian", "other", null, undefined]) {
+    await withServiceDoubles({}, async () => {
+      const result = await receiptService.createReceipt({
+        ...validReceipt, payer_type, payer_name: "Nome capturado", payer_document: "529.982.247-25",
+      }, 42);
+      assert.equal(result.payer_type, payer_type ?? null);
+      assert.equal(result.payer_name, "Nome capturado");
+      assert.equal(result.payer_document, "529.982.247-25");
+    });
+  }
+  await assert.rejects(
+    receiptService.createReceipt({ ...validReceipt, payer_type: "school" }, 42),
+    (error) => error.status === 400,
+  );
+});
+
+test("modelo inclui payer_type no INSERT e no resultado do banco", async () => {
+  let captured;
+  const fakeClient = {
+    async query(sql, values) {
+      captured = { sql, values };
+      return { rows: [{ payer_type: values[6], payer_name: values[4], payer_document: values[5] }] };
+    },
+  };
+  const receipt = await receiptModel.create(fakeClient, {
+    ...validReceipt, payer_type: "guardian", payer_name: "Snapshot", payer_document: "529.982.247-25",
+  }, 42, 7);
+  assert.match(captured.sql, /payer_type/);
+  assert.equal(captured.values[6], "guardian");
+  assert.deepEqual(receipt, { payer_type: "guardian", payer_name: "Snapshot", payer_document: "529.982.247-25" });
+});
+
 test("preserva integralmente o nome Unicode do emissor no snapshot emitido", async () => {
   await withServiceDoubles({}, async () => {
     const result = await receiptService.createReceipt({ ...validReceipt, issuer_name: "José Exemplo" }, 42);
@@ -114,7 +147,7 @@ test("modelo inclui instituição no INSERT e salva o valor recebido no snapshot
   const fakeClient = {
     async query(sql, values) {
       captured = { sql, values };
-      return { rows: [{ issuer_institution_name: values[9] }] };
+      return { rows: [{ issuer_institution_name: values[10] }] };
     },
   };
   const receipt = await receiptModel.create(fakeClient, {
@@ -122,7 +155,7 @@ test("modelo inclui instituição no INSERT e salva o valor recebido no snapshot
     issuer_institution_name: "Escola Central",
   }, 42, 7);
   assert.match(captured.sql, /issuer_institution_name/);
-  assert.equal(captured.values[9], "Escola Central");
+  assert.equal(captured.values[10], "Escola Central");
   assert.equal(receipt.issuer_institution_name, "Escola Central");
 });
 

@@ -280,6 +280,31 @@ async function verifyDatabaseEnvironment() {
   return true;
 }
 
+async function verifyV14Schema() {
+  const query = `
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND (
+        (table_name = 'students' AND column_name IN ('student_document', 'guardian_document'))
+        OR
+        (table_name = 'receipts' AND column_name = 'payer_type')
+      )
+  `;
+
+  const { rows } = await pool.query(query);
+
+  if (rows.length !== 3) {
+    throw new Error(
+      "Schema V14 ausente ou incompleto. Aplique a migration V14 no banco local de testes antes de executar esta suíte.",
+    );
+  }
+
+  console.log(`${colors.green}  Schema V14 confirmado: documentos de alunos e tipo de pagador.${colors.reset}`);
+
+  return true;
+}
+
 /**
  * Captura um snapshot dos dados preexistentes relevantes para validação de integridade.
  * Inclui fingerprint criptográfico de campos sensíveis (password_hash via md5) sem expor senhas.
@@ -305,6 +330,8 @@ async function capturePreexistingSnapshot() {
       guardian_name,
       guardian_email,
       email,
+      student_document,
+      guardian_document,
       is_active,
       user_id,
       created_at
@@ -719,6 +746,7 @@ async function runAuditSuite() {
     // ETAPA PREPARATÓRIA: VERIFICAÇÃO DO BANCO E SNAPSHOT INICIAL
     // ======================================================================
     await verifyDatabaseEnvironment();
+    await verifyV14Schema();
 
     // Snapshot inicial dos dados preexistentes
     preexistingSnapshot = await capturePreexistingSnapshot();
@@ -1285,6 +1313,8 @@ async function runAuditSuite() {
             guardian_name: "Responsavel A",
             guardian_email: "resp.a@test.local",
             email: "aluno.a@test.local",
+            student_document: "52998224725",
+            guardian_document: "93541134780",
           },
         });
 
@@ -1296,13 +1326,21 @@ async function runAuditSuite() {
           createdStudentIds.push(createdStudentAId);
 
           // Confirma diretamente no PostgreSQL a associação e o e-mail do aluno
-          const studentDb = await pool.query("SELECT id, user_id, email FROM students WHERE id = $1", [
-            createdStudentAId,
-          ]);
+          const studentDb = await pool.query(
+            `SELECT id, user_id, email, student_document, guardian_document
+             FROM students
+             WHERE id = $1`,
+            [createdStudentAId],
+          );
 
           const associatedWithUserA = studentDb.rows.length === 1 && studentDb.rows[0].user_id === userAId;
 
           const emailSavedCorrectly = studentDb.rows.length === 1 && studentDb.rows[0].email === "aluno.a@test.local";
+
+          const documentsSavedCorrectly =
+            studentDb.rows.length === 1 &&
+            studentDb.rows[0].student_document === "52998224725" &&
+            studentDb.rows[0].guardian_document === "93541134780";
 
           // Usuário A atualiza o e-mail do próprio aluno
           const resUpdate = await request(`/api/students/${createdStudentAId}`, {
@@ -1313,30 +1351,68 @@ async function runAuditSuite() {
               guardian_name: "Responsavel A",
               guardian_email: "resp.a@test.local",
               email: "aluno.atualizado@test.local",
+              student_document: "11144477735",
+              guardian_document: "52998224725",
             },
           });
 
-          const updatedStudentDb = await pool.query("SELECT email FROM students WHERE id = $1", [createdStudentAId]);
+          const updatedStudentDb = await pool.query(
+            `SELECT email, student_document, guardian_document
+             FROM students
+             WHERE id = $1`,
+            [createdStudentAId],
+          );
 
           const emailUpdatedCorrectly =
             resUpdate.status === 200 &&
             resUpdate.data?.email === "aluno.atualizado@test.local" &&
             updatedStudentDb.rows[0]?.email === "aluno.atualizado@test.local";
 
+          const documentsUpdatedCorrectly =
+            resUpdate.status === 200 &&
+            updatedStudentDb.rows[0]?.student_document === "11144477735" &&
+            updatedStudentDb.rows[0]?.guardian_document === "52998224725";
+
           // Usuário B tenta ler o aluno do Usuário A
           const resBRead = await request(`/api/students/${createdStudentAId}`, {
             headers: { Authorization: `Bearer ${tokenUserB}` },
           });
 
+          const resBUpdate = await request(`/api/students/${createdStudentAId}`, {
+            method: "PUT",
+            headers: { Authorization: `Bearer ${tokenUserB}` },
+            body: {
+              name: studentName,
+              student_document: "52998224725",
+              guardian_document: "93541134780",
+            },
+          });
+
+          const documentsAfterUnauthorizedAttempt = await pool.query(
+            `SELECT student_document, guardian_document
+             FROM students
+             WHERE id = $1 AND user_id = $2`,
+            [createdStudentAId, userAId],
+          );
+
+          const documentsRemainProtected =
+            documentsAfterUnauthorizedAttempt.rows.length === 1 &&
+            documentsAfterUnauthorizedAttempt.rows[0].student_document === "11144477735" &&
+            documentsAfterUnauthorizedAttempt.rows[0].guardian_document === "52998224725";
+
           assert(
             resCreate.status === 201 &&
               associatedWithUserA &&
               emailSavedCorrectly &&
+              documentsSavedCorrectly &&
               emailUpdatedCorrectly &&
-              resBRead.status === 404,
+              documentsUpdatedCorrectly &&
+              resBRead.status === 404 &&
+              resBUpdate.status === 404 &&
+              documentsRemainProtected,
             "TEST 3.7",
-            "Usuário A cria e atualiza aluno com e-mail persistido corretamente, enquanto Usuário B não consegue acessá-lo",
-            `Create Status: ${resCreate.status}, DB user_id: ${studentDb.rows[0]?.user_id}, Email salvo: ${emailSavedCorrectly}, Email atualizado: ${emailUpdatedCorrectly}, Read B Status: ${resBRead.status}`,
+            "Usuário A cria e atualiza aluno e documentos, enquanto Usuário B não consegue ler ou alterar os dados",
+            `Create Status: ${resCreate.status}, DB user_id: ${studentDb.rows[0]?.user_id}, Documents saved: ${documentsSavedCorrectly}, Email updated: ${emailUpdatedCorrectly}, Documents updated: ${documentsUpdatedCorrectly}, Read B Status: ${resBRead.status}, Update B Status: ${resBUpdate.status}, Documents protected: ${documentsRemainProtected}`,
           );
         }
       }
