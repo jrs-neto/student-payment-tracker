@@ -1,4 +1,5 @@
 import pool from "../config/database.js";
+import reminderSettingsModel from "../models/reminderSettingsModel.js";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_ATTEMPTS = 3;
@@ -106,36 +107,54 @@ function formatAmount(value) {
   }).format(Number(value));
 }
 
+function buildReminderItems(rows, today) {
+  return rows
+    .map((row) => {
+      const daysUntilDue = getDaysUntilDue(row.due_date, today);
+      const dayLabel = daysUntilDue === 1 ? "dia" : "dias";
+      const reminderLabel = daysUntilDue === 1 ? "Vencimento amanhã" : `Vencimento em ${daysUntilDue} ${dayLabel}`;
+
+      return [
+        `Aluno: ${row.student_name}`,
+        `Competência: ${formatCompetency(row.reference_year, row.reference_month)}`,
+        `Valor: ${formatAmount(row.amount)}`,
+        `Vencimento: ${formatDueDate(row.due_date)}`,
+        `Aviso: ${reminderLabel}`,
+      ].join("\n");
+    })
+    .join("\n\n------------------------------\n\n");
+}
+
+const DEFAULT_EMAIL_INTRO = [
+  "Olá!",
+  "",
+  "Este é um lembrete automático do Student Payment Tracker sobre mensalidades pendentes:",
+].join("\n");
+
+const DEFAULT_EMAIL_CLOSING = [
+  "Caso o pagamento já tenha sido realizado, desconsidere esta mensagem.",
+  "",
+  "Esta é uma mensagem automática. Não é necessário responder.",
+].join("\n");
+
 export function buildReminderEmail(rows, today = getSaoPauloDate()) {
   const subject = rows.length > 1 ? "Lembretes de mensalidades" : "Lembrete de mensalidade";
 
-  const items = rows.map((row) => {
-    const daysUntilDue = getDaysUntilDue(row.due_date, today);
-    const dayLabel = daysUntilDue === 1 ? "dia" : "dias";
-    const reminderLabel = daysUntilDue === 1 ? "Vencimento amanhã" : `Vencimento em ${daysUntilDue} ${dayLabel}`;
-
-    return [
-      `Aluno: ${row.student_name}`,
-      `Competência: ${formatCompetency(row.reference_year, row.reference_month)}`,
-      `Valor: ${formatAmount(row.amount)}`,
-      `Vencimento: ${formatDueDate(row.due_date)}`,
-      `Aviso: ${reminderLabel}`,
-    ].join("\n");
-  });
-
-  const text = [
-    "Olá!",
-    "",
-    "Este é um lembrete automático do Student Payment Tracker sobre mensalidades pendentes:",
-    "",
-    items.join("\n\n------------------------------\n\n"),
-    "",
-    "Caso o pagamento já tenha sido realizado, desconsidere esta mensagem.",
-    "",
-    "Esta é uma mensagem automática. Não é necessário responder.",
-  ].join("\n");
+  const text = [DEFAULT_EMAIL_INTRO, buildReminderItems(rows, today), DEFAULT_EMAIL_CLOSING].join("\n\n");
 
   return { subject, text };
+}
+
+function buildReminderEmailWithTemplate(rows, today, template) {
+  const defaults = buildReminderEmail(rows, today);
+
+  const intro = template?.email_intro?.trim() || DEFAULT_EMAIL_INTRO;
+  const closing = template?.email_closing?.trim() || DEFAULT_EMAIL_CLOSING;
+
+  return {
+    subject: template?.email_subject?.trim() || defaults.subject,
+    text: [intro, buildReminderItems(rows, today), closing].join("\n\n"),
+  };
 }
 
 async function getPreviewRows(client, today) {
@@ -564,11 +583,20 @@ export const monthlyReminderService = {
     let sentGroups = 0;
     let failedGroups = 0;
 
+    const userEmailTemplateCache = new Map();
+
     for (const { userId, recipient, rows: groupRows } of groups.values()) {
       const logIds = groupRows.map((row) => row.log_id);
-      const { subject, text } = buildReminderEmail(groupRows, today);
 
       try {
+        if (!userEmailTemplateCache.has(userId)) {
+          userEmailTemplateCache.set(userId, reminderSettingsModel.findEmailTemplateByUserId(userId));
+        }
+
+        const template = await userEmailTemplateCache.get(userId);
+
+        const { subject, text } = buildReminderEmailWithTemplate(groupRows, today, template);
+
         const result = await sendEmail({ userId, recipient, subject, text });
         await markGroupSent(logIds, result?.messageId || null);
         sentGroups += 1;

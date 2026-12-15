@@ -97,7 +97,14 @@ test("6a. Usa assunto singular para um único lembrete", () => {
   assert.match(email.text, /Vencimento em 3 dias/);
 });
 
-function createReminderDb({ logs = [], records = [], settings = {}, refreshedRows } = {}) {
+function createReminderDb({
+  logs = [],
+  records = [],
+  settings = {},
+  templates = {},
+  profiles = {},
+  refreshedRows,
+} = {}) {
   const calls = [];
   let lastClaimedRows = [];
 
@@ -105,6 +112,8 @@ function createReminderDb({ logs = [], records = [], settings = {}, refreshedRow
     logs: structuredClone(logs),
     records: structuredClone(records),
     settings: structuredClone(settings),
+    templates: structuredClone(templates),
+    profiles: structuredClone(profiles),
     calls,
 
     getReminderDays(userId) {
@@ -248,6 +257,26 @@ function createReminderDb({ logs = [], records = [], settings = {}, refreshedRow
 
     async query(sql, params = []) {
       calls.push({ sql, params, transaction: false });
+
+      if (sql.includes("FROM public.user_reminder_settings")) {
+        return {
+          rows: [
+            db.templates[params[0]] ?? {
+              email_subject: null,
+              email_intro: null,
+              email_closing: null,
+            },
+          ],
+        };
+      }
+
+      if (sql.includes("FROM public.user_profiles")) {
+        const profile = db.profiles[params[0]];
+
+        return {
+          rows: profile ? [profile] : [],
+        };
+      }
 
       if (sql.includes("status = 'sent'")) {
         for (const log of db.logs) {
@@ -792,6 +821,165 @@ test("20. Não envia prazo removido durante a revalidação final", async () => 
 
   assert.equal(sent, 0);
   assert.equal(db.logs[0].status, "cancelled");
+});
+
+test("21. Personaliza assunto, introdução e encerramento mantendo mensalidades automáticas", async () => {
+  const db = createReminderDb({
+    logs: [reminderLog()],
+    records: [reminderRecord()],
+    templates: {
+      10: {
+        email_subject: "Lembrete especial de mensalidade",
+        email_intro: "Olá! Esperamos que esteja tudo bem.",
+        email_closing: "Agradecemos a confiança em nosso trabalho!",
+      },
+    },
+  });
+
+  const emails = [];
+
+  await runReminderSend(db, async (email) => {
+    emails.push(email);
+  });
+
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0].subject, "Lembrete especial de mensalidade");
+
+  assert.ok(emails[0].text.indexOf("Olá! Esperamos que esteja tudo bem.") < emails[0].text.indexOf("Aluno: Ana Lima"));
+
+  assert.ok(
+    emails[0].text.indexOf("Aluno: Ana Lima") < emails[0].text.indexOf("Agradecemos a confiança em nosso trabalho!"),
+  );
+
+  assert.match(emails[0].text, /Competência:/);
+  assert.match(emails[0].text, /R\$\s*350,00/);
+  assert.match(emails[0].text, /Vencimento:/);
+  assert.match(emails[0].text, /Vencimento amanhã/);
+});
+
+test("22. Usa mensagem padrão quando não existe modelo personalizado", async () => {
+  const db = createReminderDb({
+    logs: [reminderLog()],
+    records: [reminderRecord()],
+  });
+
+  const emails = [];
+
+  await runReminderSend(db, async (email) => {
+    emails.push(email);
+  });
+
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0].subject, "Lembrete de mensalidade");
+  assert.match(emails[0].text, /Olá!/);
+  assert.match(emails[0].text, /Este é um lembrete automático/);
+  assert.match(emails[0].text, /Aluno: Ana Lima/);
+  assert.match(emails[0].text, /R\$\s*350,00/);
+  assert.match(emails[0].text, /Caso o pagamento já tenha sido realizado/);
+  assert.match(emails[0].text, /Esta é uma mensagem automática/);
+});
+
+test("23. Mantém personalizações independentes entre professores", async () => {
+  const db = createReminderDb({
+    logs: [
+      reminderLog(),
+      reminderLog({
+        id: 92,
+        userId: 20,
+        monthlyRecordId: 52,
+      }),
+    ],
+    records: [
+      reminderRecord(),
+      reminderRecord({
+        id: 52,
+        monthly_record_id: 52,
+        user_id: 20,
+        userId: 20,
+        student_name: "Pedro Souza",
+      }),
+    ],
+    templates: {
+      10: {
+        email_subject: "Mensagem da Maria",
+        email_intro: "Olá! Aqui é a equipe da Escola A.",
+        email_closing: "Atenciosamente, Maria.",
+      },
+      20: {
+        email_subject: "Mensagem do João",
+        email_intro: "Olá! Aqui é a equipe da Escola B.",
+        email_closing: "Atenciosamente, João.",
+      },
+    },
+  });
+
+  const emails = [];
+
+  await runReminderSend(db, async (email) => {
+    emails.push(email);
+  });
+
+  assert.equal(emails.length, 2);
+
+  const maria = emails.find((email) => email.userId === 10);
+  const joao = emails.find((email) => email.userId === 20);
+
+  assert.equal(maria.subject, "Mensagem da Maria");
+  assert.match(maria.text, /Escola A/);
+  assert.match(maria.text, /Atenciosamente, Maria/);
+  assert.match(maria.text, /Aluno: Ana Lima/);
+  assert.doesNotMatch(maria.text, /Escola B|Pedro Souza|Atenciosamente, João/);
+
+  assert.equal(joao.subject, "Mensagem do João");
+  assert.match(joao.text, /Escola B/);
+  assert.match(joao.text, /Atenciosamente, João/);
+  assert.match(joao.text, /Aluno: Pedro Souza/);
+  assert.doesNotMatch(joao.text, /Escola A|Ana Lima|Atenciosamente, Maria/);
+});
+
+test("24. Mantém os avisos individuais quando o grupo possui vencimentos diferentes", async () => {
+  const db = createReminderDb({
+    logs: [
+      reminderLog(),
+      reminderLog({
+        id: 92,
+        monthlyRecordId: 52,
+        daysBeforeDue: 7,
+        dueDate: "2026-12-10",
+      }),
+    ],
+    records: [
+      reminderRecord(),
+      reminderRecord({
+        id: 52,
+        monthly_record_id: 52,
+        dueDate: "2026-12-10",
+        due_date: "2026-12-10",
+        student_name: "Pedro Souza",
+      }),
+    ],
+    templates: {
+      10: {
+        email_subject: "Lembrete",
+        email_intro: "Olá! Confira as mensalidades pendentes:",
+        email_closing: "Obrigado pela atenção!",
+      },
+    },
+  });
+
+  const emails = [];
+
+  await runReminderSend(db, async (email) => {
+    emails.push(email);
+  });
+
+  assert.equal(emails.length, 1);
+  assert.match(emails[0].text, /Olá! Confira as mensalidades pendentes:/);
+  assert.match(emails[0].text, /Aluno: Ana Lima/);
+  assert.match(emails[0].text, /Aluno: Pedro Souza/);
+  assert.match(emails[0].text, /Vencimento amanhã/);
+  assert.match(emails[0].text, /Vencimento em 7 dias/);
+  assert.match(emails[0].text, /Obrigado pela atenção!/);
 });
 
 test.after(async () => {
