@@ -41,6 +41,11 @@ export default function AccountSettingsPage({
   const [loadingReminderSettings, setLoadingReminderSettings] = useState(true);
   const [savingReminderSettings, setSavingReminderSettings] = useState(false);
   const [reminderError, setReminderError] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailIntro, setEmailIntro] = useState("");
+  const [emailClosing, setEmailClosing] = useState("");
+  const [savingEmailTemplate, setSavingEmailTemplate] = useState(false);
+  const [emailTemplateError, setEmailTemplateError] = useState("");
 
   const passwordRef = useRef("");
   const linkingRef = useRef(false);
@@ -146,6 +151,9 @@ export default function AccountSettingsPage({
         ) {
           setReminderDays(settings.reminder_days.map(String));
         }
+        setEmailSubject(settings?.email_subject ?? "");
+        setEmailIntro(settings?.email_intro ?? "");
+        setEmailClosing(settings?.email_closing ?? "");
       } catch (requestError) {
         const message = await getApiErrorMessage(requestError);
 
@@ -327,6 +335,105 @@ export default function AccountSettingsPage({
       setReminderError(await getApiErrorMessage(requestError));
     } finally {
       setSavingReminderSettings(false);
+    }
+  }
+
+  const DEFAULT_EMAIL_SUBJECT = "Lembretes de mensalidades";
+
+  const DEFAULT_EMAIL_INTRO = [
+    "Olá!",
+    "",
+    "Este é um lembrete automático do Student Payment Tracker sobre mensalidades pendentes:",
+  ].join("\n");
+
+  const DEFAULT_EMAIL_CLOSING = [
+    "Caso o pagamento já tenha sido realizado, desconsidere esta mensagem.",
+    "",
+    "Esta é uma mensagem automática. Não é necessário responder.",
+  ].join("\n");
+
+  const previewMonthlyItems = [
+    "Aluno: Ana Souza",
+    "Competência: março/2026",
+    "Valor: R$ 350,00",
+    "Vencimento: 15/03/2026",
+    "Aviso: Vencimento amanhã",
+    "",
+    "------------------------------",
+    "",
+    "Aluno: Pedro Souza",
+    "Competência: abril/2026",
+    "Valor: R$ 400,00",
+    "Vencimento: 20/03/2026",
+    "Aviso: Vencimento em 5 dias",
+  ].join("\n");
+
+  const previewEmailSubject =
+    emailSubject.trim() || DEFAULT_EMAIL_SUBJECT;
+
+  const previewEmailBody = [
+    emailIntro.trim() || DEFAULT_EMAIL_INTRO,
+    previewMonthlyItems,
+    emailClosing.trim() || DEFAULT_EMAIL_CLOSING,
+  ].join("\n\n");
+
+  async function handleSaveEmailTemplate(event) {
+    event.preventDefault();
+    setEmailTemplateError("");
+
+    if (
+      emailSubject.length > 160 ||
+      emailIntro.length > 2000 ||
+      emailClosing.length > 1500
+    ) {
+      setEmailTemplateError(
+        "O assunto deve ter até 160 caracteres, a introdução até 2.000 e o encerramento até 1.500 caracteres.",
+      );
+      return;
+    }
+
+    try {
+      setSavingEmailTemplate(true);
+
+      const settings = await reminderSettingsService.updateSettings({
+        email_subject: emailSubject,
+        email_intro: emailIntro,
+        email_closing: emailClosing,
+      });
+
+      setEmailSubject(settings.email_subject ?? "");
+      setEmailIntro(settings.email_intro ?? "");
+      setEmailClosing(settings.email_closing ?? "");
+
+      notifications.success("Modelo de e-mail salvo com sucesso.");
+    } catch (requestError) {
+      setEmailTemplateError(await getApiErrorMessage(requestError));
+    } finally {
+      setSavingEmailTemplate(false);
+    }
+  }
+
+  async function handleRestoreEmailTemplate() {
+    setEmailTemplateError("");
+
+    try {
+      setSavingEmailTemplate(true);
+
+      await reminderSettingsService.updateSettings({
+        email_subject: "",
+        email_intro: "",
+        email_closing: "",
+      });
+
+      setEmailSubject("");
+      setEmailIntro("");
+      setEmailClosing("");
+
+      notifications.success("Modelo padrão restaurado com sucesso.");
+    } catch (requestError) {
+      setEmailTemplateError(await getApiErrorMessage(requestError));
+    } finally {
+      setSavingEmailTemplate(false);
     }
   }
 
@@ -685,6 +792,137 @@ export default function AccountSettingsPage({
 
           </form>
         )}
+
+        <div className="mt-7 border-t border-[var(--border-color)] pt-6">
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100">
+            Personalizar e-mail de lembrete
+          </h3>
+
+          <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+            Personalize o assunto, a introdução e o encerramento dos lembretes. As informações das mensalidades serão preenchidas automaticamente pelo sistema. Deixe os campos vazios para utilizar os textos padrão.
+          </p>
+
+          <form onSubmit={handleSaveEmailTemplate} className="mt-4 space-y-4">
+            <div>
+              <label htmlFor="reminder-email-subject" className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Assunto do e-mail
+              </label>
+              <input
+                id="reminder-email-subject"
+                type="text"
+                maxLength={160}
+                value={emailSubject}
+                onChange={(event) => setEmailSubject(event.target.value)}
+                disabled={
+                  demoAccount ||
+                  savingEmailTemplate ||
+                  loadingReminderSettings
+                }
+                placeholder="Lembrete de mensalidade"
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 disabled:opacity-60 dark:border-[#4B3A63] dark:bg-[#21182F] dark:text-gray-100"
+              />
+              <p className="mt-1 text-right text-xs text-gray-500 dark:text-gray-400">
+                {emailSubject.length}/160
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="reminder-email-intro" className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Introdução
+              </label>
+              <textarea
+                id="reminder-email-intro"
+                rows={4}
+                maxLength={2000}
+                value={emailIntro}
+                onChange={(event) => setEmailIntro(event.target.value)}
+                disabled={demoAccount || savingEmailTemplate || loadingReminderSettings}
+                placeholder="Escreva a saudação e a mensagem inicial..."
+                className="w-full resize-y rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 disabled:opacity-60 dark:border-[#4B3A63] dark:bg-[#21182F] dark:text-gray-100"
+              />
+              <p className="mt-1 text-right text-xs text-gray-500 dark:text-gray-400">
+                {emailIntro.length}/2000
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="reminder-email-closing" className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Encerramento
+              </label>
+              <textarea
+                id="reminder-email-closing"
+                rows={3}
+                maxLength={1500}
+                value={emailClosing}
+                onChange={(event) => setEmailClosing(event.target.value)}
+                disabled={demoAccount || savingEmailTemplate || loadingReminderSettings}
+                placeholder="Escreva a despedida ou orientação final..."
+                className="w-full resize-y rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 disabled:opacity-60 dark:border-[#4B3A63] dark:bg-[#21182F] dark:text-gray-100"
+              />
+              <p className="mt-1 text-right text-xs text-gray-500 dark:text-gray-400">
+                {emailClosing.length}/1500
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[var(--border-color)] p-4">
+              <h4 className="font-semibold text-gray-900 dark:text-gray-100">
+                Prévia do e-mail
+              </h4>
+
+              <p className="mt-3 text-sm font-medium text-gray-700 dark:text-gray-300">
+                Assunto: {previewEmailSubject}
+              </p>
+
+              <pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm text-gray-700 dark:text-gray-300">
+                {previewEmailBody}
+              </pre>
+
+              <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
+                Os dados das mensalidades são inseridos automaticamente pelo sistema. Os exemplos acima são ilustrativos.
+              </p>
+            </div>
+
+            {demoAccount ? (
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Contas de demonstração podem consultar o modelo, mas não alterá-lo.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="submit"
+                  disabled={savingEmailTemplate || loadingReminderSettings}
+                  className="flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {savingEmailTemplate ? (
+                    <>
+                      <LoaderCircle size={17} className="animate-spin" />
+                      Salvando...
+                    </>
+                  ) : (
+                    "Salvar modelo de e-mail"
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRestoreEmailTemplate}
+                  disabled={savingEmailTemplate || loadingReminderSettings}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-[#4B3A63] dark:text-gray-300 dark:hover:bg-[#2B203A]"
+                >
+                  Restaurar padrão
+                </button>
+              </div>
+            )}
+
+            {emailTemplateError && (
+              <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                <AlertCircle size={18} className="mt-0.5 shrink-0" />
+                <span>{emailTemplateError}</span>
+              </div>
+            )}
+          </form>
+        </div>
+
       </section>
     </section>
   );

@@ -6,10 +6,10 @@ export const reminderSettingsService = {
     return data;
   },
 
-  async updateSettings(reminderDays) {
-    const { data } = await api.put("/reminder-settings", {
-      reminder_days: reminderDays,
-    });
+  async updateSettings(settings) {
+    const payload = Array.isArray(settings) ? { reminder_days: settings } : settings;
+
+    const { data } = await api.put("/reminder-settings", payload);
 
     return data;
   },
